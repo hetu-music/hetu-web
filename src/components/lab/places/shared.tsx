@@ -382,15 +382,16 @@ export function SealStamp({
 export function LabModeNav({
   active,
 }: {
-  active: "atlas" | "scroll" | "qinglv";
+  active: "atlas" | "plain" | "scroll" | "qinglv";
 }) {
   const items: {
-    key: "atlas" | "scroll" | "qinglv";
+    key: "atlas" | "plain" | "scroll" | "qinglv";
     label: string;
     shortLabel: string;
     href: string;
   }[] = [
     { key: "atlas", label: "绢本舆图", shortLabel: "舆图", href: "/lab/places/atlas" },
+    { key: "plain", label: "素本舆图", shortLabel: "素本", href: "/lab/places/plain" },
     { key: "scroll", label: "溯洄横卷", shortLabel: "横卷", href: "/lab/places/scroll" },
     { key: "qinglv", label: "青绿三维", shortLabel: "三维", href: "/lab/places" },
   ];

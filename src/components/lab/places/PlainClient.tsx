@@ -1,18 +1,18 @@
 "use client";
 
 /**
- * 素本舆图（/lab/places/plain）：绢本舆图去掉绢本。
+ * 素本舆图（/lab/places/plain）：绢本舆图换成全站的颜色。
  *
- * 留下的是构图：提按变宽的河、总图加三幅厢图、同曲弧线、左栏竖排词句。
- * 去掉的是道具：米黄底、朱砂、边框、噪点、远山、海波纹、印章、四种地标符。
- * 颜色回到全站：页面底色、slate 文字、唯一的强调色 --tone（河也用它）。地点只画一道短横，
+ * 构图照旧：提按变宽的河、总图加三幅厢图、同曲弧线、左栏竖排词句。
+ * 装饰留一半：远山、伴行细波、海波纹、湖面晕染、刻本大字河名留下，颜色一律取 slate 与 --tone；
+ * 米黄底、朱砂、边框、噪点、印章、四种地标符不要。地点只画一道短横，
  * 与 docs/PLACES.md 里详情页旁注标地点的那一笔相同。
  *
- * 窄屏不拖不缩：整页往下读，每个地域一节，节首是一幅按手机竖幅排的小图，下面是地点与引句；
- * 点地名从底部面板读词句。地域的跳转交给顶栏的目录（PlaceNav）。
+ * 窄屏是一整幅竖轴，页面自己往下滚，不拖不缩：入海口在上，越往下越到上游，
+ * 东西向的地理折成了上下，所以叫「溯洄」。拆成一节节的小图就看不出水是连着的。
+ * 点地名从底部面板读词句；顶栏的目录跳到各段。
  */
 
-import SectionHeading from "@/components/detail/SectionHeading";
 import { SONG_TITLE_ID, SectionPlaceNav } from "@/components/detail/SectionNav";
 import TopBar from "@/components/shared/topbar/TopBar";
 import { Drawer, DrawerContent } from "@/components/ui/drawer";
@@ -21,32 +21,54 @@ import { Link } from "@/i18n/navigation";
 import type { Place } from "@/lib/places/types";
 import { AnimatePresence, motion } from "framer-motion";
 import { useTranslations } from "next-intl";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CLUSTERS,
   COASTLINE_PTS,
   DONGTING_LAKE_PATH,
+  OVERVIEW_MOUNTAINS,
   OVERVIEW_RIVERS,
   OVERVIEW_SEAS,
   OVERVIEW_STOPS,
+  SEA_RIPPLES,
   clusterOfPlace,
   type AtlasCluster,
   type ClusterId,
   type LabelDir,
+  type MountainSilhouette,
   type OrganicRiver,
 } from "./atlas-data";
-import { FOLIO_H, FOLIO_PAGES, FOLIO_W, type FolioPage } from "./mobile-data";
+import {
+  HANGING_CHAPTERS,
+  HANGING_MOUNTAINS,
+  HANGING_RIVERS,
+  HANGING_STOPS,
+  HANGING_W,
+} from "./mobile-data";
 import {
   LabModeNav,
   brushRiverPath,
+  inkMountainPath,
   phrases,
   splineCenterPath,
 } from "./shared";
 
 const EASE = [0.23, 1, 0.32, 1] as const;
 
+/** 远山的三种墨色：浅色取 slate 偏一点墨蓝，深色压到几乎贴着底色 */
+const THEME_VARS =
+  "[--mtn-1:#94A3B8] [--mtn-2:#8391B4] [--mtn-3:#B8C2D3] " +
+  "dark:[--mtn-1:#2A3850] dark:[--mtn-2:#2A3758] dark:[--mtn-3:#334058]";
+
+/** 页面顶部两团极淡的强调色（DESIGN.md「wash」的做法，只是颜色取 --tone） */
+const WASH_STYLE = {
+  background:
+    "radial-gradient(ellipse 60% 45% at 12% 0%, color-mix(in oklab, var(--tone) 9%, transparent), transparent 70%)," +
+    "radial-gradient(ellipse 50% 40% at 88% 8%, color-mix(in oklab, var(--tone) 6%, transparent), transparent 70%)",
+};
+
 /** 总图的画幅四周空着一大圈，裁到水系的范围，地名才放得大 */
-const OVERVIEW_CROP = { x: 100, y: 30, width: 1340, height: 900 };
+const OVERVIEW_CROP = { x: 60, y: 30, width: 1380, height: 900 };
 
 /** 河上的一站：只要位置和地名写在哪一边 */
 interface Stop {
@@ -104,7 +126,81 @@ function threadsOf(
 
 // ─── 图上的笔画 ──────────────────────────────────────────────────────────────
 
-/** 河：提按变宽的河身，只用强调色一种颜色；古河道与海岸是虚线 */
+/** 远山的渐变与湖面的晕染；id 按 prefix 隔开，宽窄屏两幅图同时在页面上 */
+function MapDefs({ prefix }: { prefix: string }) {
+  return (
+    <defs>
+      {([1, 2, 3] as const).map((n) => (
+        <linearGradient
+          key={n}
+          id={`${prefix}-mtn-${n}`}
+          x1="0"
+          y1="0"
+          x2="0"
+          y2="1"
+        >
+          <stop offset="0%" stopColor={`var(--mtn-${n})`} stopOpacity="0.8" />
+          <stop offset="65%" stopColor={`var(--mtn-${n})`} stopOpacity="0.22" />
+          <stop offset="100%" stopColor={`var(--mtn-${n})`} stopOpacity="0" />
+        </linearGradient>
+      ))}
+      {/* 山体两侧是竖直的切边，左右各化掉三成 */}
+      <linearGradient id={`${prefix}-fade-x`} x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0%" stopColor="white" stopOpacity="0" />
+        <stop offset="30%" stopColor="white" stopOpacity="1" />
+        <stop offset="70%" stopColor="white" stopOpacity="1" />
+        <stop offset="100%" stopColor="white" stopOpacity="0" />
+      </linearGradient>
+      <mask id={`${prefix}-mtn-fade`} maskContentUnits="objectBoundingBox">
+        <rect width="1" height="1" fill={`url(#${prefix}-fade-x)`} />
+      </mask>
+      <radialGradient id={`${prefix}-lake`} cx="50%" cy="48%" r="54%">
+        <stop offset="0%" stopColor="var(--tone)" stopOpacity="0.26" />
+        <stop offset="75%" stopColor="var(--tone)" stopOpacity="0.1" />
+        <stop offset="100%" stopColor="var(--tone)" stopOpacity="0.02" />
+      </radialGradient>
+    </defs>
+  );
+}
+
+/** 远山：一道细脊线，山体往下化进底色 */
+function Mountain({ m, prefix }: { m: MountainSilhouette; prefix: string }) {
+  const fill = useMemo(() => inkMountainPath(m.ridge, m.baseY), [m]);
+  const ridge = useMemo(() => splineCenterPath(m.ridge, 10), [m]);
+  return (
+    <g opacity={m.opacity} mask={`url(#${prefix}-mtn-fade)`}>
+      <path d={fill} fill={`url(#${prefix}-mtn-${m.tone})`} />
+      <path
+        d={ridge}
+        fill="none"
+        stroke={`var(--mtn-${m.tone})`}
+        strokeWidth={0.9}
+        strokeLinecap="round"
+        opacity={0.7}
+      />
+    </g>
+  );
+}
+
+/** 海波纹：三道连弧 */
+function SeaWave({ x, y, scale = 1 }: { x: number; y: number; scale?: number }) {
+  return (
+    <g
+      transform={`translate(${x}, ${y}) scale(${scale})`}
+      fill="none"
+      stroke="var(--tone)"
+      strokeWidth={0.9}
+      strokeLinecap="round"
+      opacity={0.22}
+    >
+      <path d="M -26 0 Q -17 -7 -8 0 Q 1 -7 10 0 Q 19 -7 28 0" />
+      <path d="M -19 7 Q -10 1 -1 7 Q 8 1 17 7" opacity={0.75} />
+      <path d="M -11 13 Q -2 8 7 13" opacity={0.5} />
+    </g>
+  );
+}
+
+/** 河：提按变宽的河身加两道伴行细波，只用强调色；古河道与海岸是虚线 */
 function PlainRiver({
   river,
   dimmed,
@@ -124,10 +220,21 @@ function PlainRiver({
     [river],
   );
   const center = useMemo(() => splineCenterPath(river.pts, 12), [river]);
+  const ripples = useMemo(
+    () =>
+      river.rippleOffset
+        ? [
+            splineCenterPath(river.pts, 12, river.rippleOffset),
+            splineCenterPath(river.pts, 12, -river.rippleOffset * 0.85),
+          ]
+        : [],
+    [river],
+  );
   const label = river.label;
   const size = label?.large ? labelSize.large : labelSize.small;
+  // 大河名是少数几个大字，用刻本；支流小字用衬线
   const labelClass = label?.large
-    ? "fill-(--tone) font-serif font-semibold"
+    ? "fill-(--tone) font-calligraphy"
     : "fill-(--tone) font-serif";
 
   return (
@@ -144,18 +251,39 @@ function PlainRiver({
         <path
           d={center}
           fill="none"
-          className="stroke-slate-300 dark:stroke-slate-700"
+          stroke="var(--tone)"
+          strokeOpacity={0.4}
           strokeWidth={1.4}
           strokeDasharray="4 6"
           strokeLinecap="round"
         />
       ) : (
-        <path d={body} fill="var(--tone)" opacity={0.82} />
+        <>
+          <path
+            d={body}
+            fill="var(--tone)"
+            opacity={0.16}
+            transform="translate(0, 1.6)"
+          />
+          <path d={body} fill="var(--tone)" opacity={0.82} />
+          {ripples.map((d, i) => (
+            <path
+              key={i}
+              d={d}
+              fill="none"
+              stroke="var(--tone)"
+              strokeWidth={0.7}
+              strokeDasharray={i === 0 ? "18 14 6 12" : "10 18 22 14"}
+              strokeLinecap="round"
+              opacity={i === 0 ? 0.28 : 0.2}
+            />
+          ))}
+        </>
       )}
 
       {label &&
         (label.vertical ? (
-          <g className={labelClass} style={{ fontSize: size, opacity: 0.8 }}>
+          <g className={labelClass} style={{ fontSize: size, opacity: 0.78 }}>
             {[...river.name].map((ch, i) => (
               <text
                 key={i}
@@ -174,8 +302,8 @@ function PlainRiver({
             className={labelClass}
             style={{
               fontSize: size,
-              opacity: 0.8,
-              letterSpacing: label.large ? "0.08em" : "0.2em",
+              opacity: 0.78,
+              letterSpacing: label.large ? "0.04em" : "0.2em",
             }}
           >
             {river.name}
@@ -280,7 +408,18 @@ function StopMark({
         }
       }}
     >
-      <circle cx={x} cy={y} r={hitRadius} fill="transparent" />
+      {dir === "l" || dir === "r" ? (
+        // 横写的地名：热区盖住整个地名，手指点字也算
+        <rect
+          x={dir === "r" ? x - 14 : x - GAP - chars.length * fontSize - 6}
+          y={y - hitRadius}
+          width={GAP + chars.length * fontSize + 20}
+          height={hitRadius * 2}
+          fill="transparent"
+        />
+      ) : (
+        <circle cx={x} cy={y} r={hitRadius} fill="transparent" />
+      )}
       <path
         d={tick}
         className="stroke-[#FAFAFA] dark:stroke-[#0B0F19]"
@@ -314,7 +453,7 @@ function StopMark({
   );
 }
 
-/** 总图上的厢图入口：一个空心小圈加地名，点开换成厢图 */
+/** 总图上的厢图入口：虚线外圈、实线内圈加地名，点开换成厢图 */
 function ClusterMark({
   cluster,
   lit,
@@ -328,7 +467,7 @@ function ClusterMark({
 }) {
   const { x, y, labelDir, name, placeIds } = cluster;
   const left = labelDir === "l";
-  const tx = left ? x - 16 : x + 16;
+  const tx = left ? x - 24 : x + 24;
   return (
     <g
       role="button"
@@ -347,23 +486,34 @@ function ClusterMark({
         }
       }}
     >
-      <circle cx={x} cy={y} r={34} fill="transparent" />
+      <circle cx={x} cy={y} r={38} fill="transparent" />
       <circle
         cx={x}
         cy={y}
-        r={7}
-        className="fill-[#FAFAFA] dark:fill-[#0B0F19]"
+        r={16}
+        className="fill-[#FAFAFA]/70 dark:fill-[#0B0F19]/70"
         stroke="var(--tone)"
-        strokeWidth={1.6}
+        strokeOpacity={0.55}
+        strokeWidth={1}
+        strokeDasharray="3 3"
       />
+      <circle
+        cx={x}
+        cy={y}
+        r={8}
+        fill="none"
+        stroke="var(--tone)"
+        strokeWidth={1.4}
+      />
+      <circle cx={x} cy={y} r={2.6} fill="var(--tone)" />
       <text
         x={tx}
-        y={y + 7}
+        y={y + 8}
         textAnchor={left ? "end" : "start"}
-        className={`font-serif font-semibold transition-colors duration-300 group-hover:fill-(--tone) ${
+        className={`font-calligraphy transition-colors duration-300 group-hover:fill-(--tone) ${
           lit ? "fill-(--tone)" : "fill-slate-900 dark:fill-slate-100"
         }`}
-        style={{ fontSize: 24 }}
+        style={{ fontSize: 30 }}
       >
         {name}
       </text>
@@ -380,65 +530,81 @@ function ClusterMark({
   );
 }
 
-/** 同一首歌的两站之间的弧线 */
-function Thread({ from, to, reduce }: { from: Pt; to: Pt; reduce: boolean }) {
-  const [a, b] = from.x <= to.x ? [from, to] : [to, from];
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const dist = Math.hypot(dx, dy) || 1;
-  const bulge = Math.min(95, dist * 0.22);
-  const cx = (a.x + b.x) / 2 + (dy / dist) * bulge;
-  const cy = (a.y + b.y) / 2 - (dx / dist) * bulge;
+/** 同一首歌的两站之间的弧线；bulge 给了就往外拱这么多，否则按距离算 */
+function Thread({
+  from,
+  to,
+  reduce,
+  ctrl,
+}: {
+  from: Pt;
+  to: Pt;
+  reduce: boolean;
+  ctrl?: Pt;
+}) {
+  let c = ctrl;
+  if (!c) {
+    const [a, b] = from.x <= to.x ? [from, to] : [to, from];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const bulge = Math.min(95, dist * 0.22);
+    c = {
+      x: (a.x + b.x) / 2 + (dy / dist) * bulge,
+      y: (a.y + b.y) / 2 - (dx / dist) * bulge,
+    };
+  }
   return (
     <motion.path
-      d={`M ${a.x} ${a.y} Q ${cx} ${cy} ${b.x} ${b.y}`}
+      d={`M ${from.x} ${from.y} Q ${c.x} ${c.y} ${to.x} ${to.y}`}
       fill="none"
       stroke="var(--tone)"
       strokeWidth={1.3}
       strokeDasharray="4 5"
       strokeLinecap="round"
       initial={{ pathLength: 0, opacity: 0 }}
-      animate={{ pathLength: 1, opacity: 0.75 }}
+      animate={{ pathLength: 1, opacity: 0.8 }}
       exit={{ opacity: 0 }}
       transition={{ duration: reduce ? 0 : 0.6, ease: EASE }}
     />
   );
 }
 
-/** 湖与江心洲：湖是一层极淡的强调色，洲是页面底色挖出来的 */
-function Water({
+/** 湖面晕染与一道内圈水线 */
+function Lake({
   d,
-  kind,
+  prefix,
   dimmed,
-  transform,
+  inner,
 }: {
   d: string;
-  kind: "lake" | "islet";
+  prefix: string;
   dimmed: boolean;
-  transform?: string;
+  inner?: string;
 }) {
-  return kind === "lake" ? (
-    <path
-      d={d}
-      transform={transform}
-      fill="var(--tone)"
-      fillOpacity={0.1}
-      stroke="var(--tone)"
-      strokeOpacity={0.45}
-      strokeWidth={1}
+  return (
+    <g
       className="transition-opacity duration-500"
       style={{ opacity: dimmed ? 0.4 : 1 }}
-    />
-  ) : (
-    <path
-      d={d}
-      transform={transform}
-      className="fill-[#FAFAFA] transition-opacity duration-500 dark:fill-[#0B0F19]"
-      stroke="var(--tone)"
-      strokeOpacity={0.6}
-      strokeWidth={1}
-      style={{ opacity: dimmed ? 0.4 : 1 }}
-    />
+    >
+      <path
+        d={d}
+        fill={`url(#${prefix}-lake)`}
+        stroke="var(--tone)"
+        strokeOpacity={0.4}
+        strokeWidth={0.9}
+      />
+      {inner && (
+        <path
+          d={d}
+          transform={inner}
+          fill="none"
+          stroke="var(--tone)"
+          strokeOpacity={0.25}
+          strokeWidth={0.6}
+        />
+      )}
+    </g>
   );
 }
 
@@ -539,13 +705,6 @@ function PlainReading({
   );
 }
 
-/** 一处地点在目录里的一行引句：取第一句；没有挂句的只写歌名 */
-function firstQuote(place: Place): { quote: string | null; title: string } {
-  const entry = place.entries.find((e) => e.verses.length > 0);
-  if (entry) return { quote: entry.verses[0].text, title: entry.title };
-  return { quote: null, title: place.entries[0]?.title ?? "" };
-}
-
 // ─── 宽屏：总图与厢图 ────────────────────────────────────────────────────────
 
 function DesktopAtlas({
@@ -615,6 +774,8 @@ function DesktopAtlas({
   const view = cluster ? { x: 0, y: 0, ...cluster.view } : OVERVIEW_CROP;
   const stops: Stop[] = cluster ? cluster.stops : OVERVIEW_STOPS;
   const rivers = cluster ? cluster.rivers : OVERVIEW_RIVERS;
+  const mountains = cluster ? cluster.mountains : OVERVIEW_MOUNTAINS;
+  const prefix = cluster ? `plain-${cluster.id}` : "plain-ov";
 
   const tabs: { id: ClusterId | null; label: string }[] = [
     { id: null, label: "总图" },
@@ -622,7 +783,7 @@ function DesktopAtlas({
   ];
 
   return (
-    <div className="mx-auto hidden min-h-svh max-w-[1600px] gap-x-14 px-10 pt-20 lg:grid lg:grid-cols-[20rem_minmax(0,1fr)] xl:px-14">
+    <div className="relative mx-auto hidden min-h-svh max-w-[1600px] gap-x-14 px-10 pt-20 lg:grid lg:grid-cols-[20rem_minmax(0,1fr)] xl:px-14">
       <aside className="sticky top-20 flex h-[calc(100svh-5rem)] flex-col py-12">
         <nav
           aria-label="图幅"
@@ -695,7 +856,7 @@ function DesktopAtlas({
                 <p className="text-xs tracking-[0.35em] text-(--tone)">
                   {cluster.subtitle.replace(/厢图$/, "")}
                 </p>
-                <h1 className="mt-3 font-serif text-6xl font-semibold leading-[1.1] tracking-tight text-slate-900 dark:text-slate-50">
+                <h1 className="mt-3 font-calligraphy text-7xl leading-none text-slate-900 dark:text-slate-50">
                   {cluster.name}
                 </h1>
                 <p className="mt-6 font-kaiti text-base leading-[2.05] text-slate-600 dark:text-slate-400">
@@ -754,23 +915,38 @@ function DesktopAtlas({
               aria-label={cluster ? `${cluster.name}厢图` : "河图志总图"}
               className="mx-auto block h-auto max-h-[calc(100svh-9rem)] w-full select-none"
             >
+              <MapDefs prefix={prefix} />
+
+              <g
+                className="transition-opacity duration-500"
+                style={{ opacity: dimmed ? 0.45 : 1 }}
+              >
+                {mountains.map((m) => (
+                  <Mountain key={m.id} m={m} prefix={prefix} />
+                ))}
+              </g>
+
               {!cluster && (
                 <g
                   className="transition-opacity duration-500"
-                  style={{ opacity: dimmed ? 0.4 : 1 }}
+                  style={{ opacity: dimmed ? 0.35 : 1 }}
                 >
                   <path
                     d={coastPath}
                     fill="none"
-                    className="stroke-slate-300 dark:stroke-slate-700"
-                    strokeWidth={1.2}
-                    strokeDasharray="5 7"
+                    stroke="var(--tone)"
+                    strokeOpacity={0.35}
+                    strokeWidth={1.1}
+                    strokeDasharray="6 6"
                   />
+                  {SEA_RIPPLES.map((w, i) => (
+                    <SeaWave key={i} {...w} />
+                  ))}
                   {OVERVIEW_SEAS.map((s) => (
                     <g
                       key={s.name}
-                      className="fill-slate-400 font-serif dark:fill-slate-500"
-                      style={{ fontSize: 15 }}
+                      className="fill-(--tone) font-serif"
+                      style={{ fontSize: 15, opacity: 0.55 }}
                     >
                       {[...s.name].map((ch, i) => (
                         <text key={i} x={s.x} y={s.y + i * 18} textAnchor="middle">
@@ -779,8 +955,16 @@ function DesktopAtlas({
                       ))}
                     </g>
                   ))}
-                  <Water d={DONGTING_LAKE_PATH} kind="lake" dimmed={false} />
                 </g>
+              )}
+
+              {!cluster && (
+                <Lake
+                  d={DONGTING_LAKE_PATH}
+                  prefix={prefix}
+                  dimmed={dimmed}
+                  inner="translate(695 572) scale(0.76) translate(-695 -572)"
+                />
               )}
 
               {rivers.map((r) => (
@@ -790,13 +974,21 @@ function DesktopAtlas({
                   dimmed={dimmed}
                   reduce={reduce}
                   labelSize={
-                    cluster ? { large: 24, small: 15 } : { large: 30, small: 16 }
+                    cluster ? { large: 26, small: 15 } : { large: 30, small: 16 }
                   }
                 />
               ))}
 
               {cluster?.islets?.map((d, i) => (
-                <Water key={i} d={d} kind="islet" dimmed={dimmed} />
+                <path
+                  key={i}
+                  d={d}
+                  className="fill-[#FAFAFA] transition-opacity duration-500 dark:fill-[#0B0F19]"
+                  stroke="var(--tone)"
+                  strokeOpacity={0.6}
+                  strokeWidth={1}
+                  style={{ opacity: dimmed ? 0.4 : 1 }}
+                />
               ))}
 
               <AnimatePresence>
@@ -849,316 +1041,34 @@ function DesktopAtlas({
   );
 }
 
-// ─── 窄屏：一节一个地域 ──────────────────────────────────────────────────────
+// ─── 窄屏：一整幅竖轴 ────────────────────────────────────────────────────────
+
+/** 竖轴的画幅：上面原本留给题签的一截由 HTML 卷首代替，下面的落款也是 */
+const AXIS = { y: 200, height: 3240 };
+const AXIS_FONT = 17;
+/** 地名不能写出画幅；写不下就换到另一边 */
+const AXIS_EDGE = 8;
 
 const TOP_ID = SONG_TITLE_ID;
 
-const MOBILE_SECTIONS = [
+const AXIS_SECTIONS = [
   { id: TOP_ID, label: "卷首" },
   // 顶栏左边还有站名，窄屏只放得下两个字
-  ...FOLIO_PAGES.map((p) => ({ id: `region-${p.id}`, label: p.shortTitle })),
+  ...HANGING_CHAPTERS.map((c) => ({ id: `axis-${c.id}`, label: c.name.slice(0, 2) })),
 ];
 
-/** 窄屏卷首的小总图只当目录用：只画河，标地域名，不标地名。裁掉总图四周的空白 */
-const MINI_VIEW = OVERVIEW_CROP;
+const AXIS_STOPS: Stop[] = HANGING_STOPS;
 
-/** 一处地点在总图上的位置：独立的站或它所在的厢图 */
-function overviewCoord(id: number): Pt | null {
-  const s = OVERVIEW_STOPS.find((st) => st.id === id);
-  if (s) return { x: s.x, y: s.y };
-  const c = clusterOfPlace(id);
-  return c ? { x: c.x, y: c.y } : null;
+/** 字号比 M1 大，先估出地名的宽度，写出画幅的换一边 */
+function fitStop(s: Stop, name: string): Stop {
+  if (s.dir !== "l" && s.dir !== "r") return s;
+  const w = GAP + [...name].length * AXIS_FONT;
+  if (s.dir === "r" && s.x + w > HANGING_W - AXIS_EDGE) return { ...s, dir: "l" };
+  if (s.dir === "l" && s.x - w < AXIS_EDGE) return { ...s, dir: "r" };
+  return s;
 }
 
-/** 地域名写在它几处地点的中心；个别挤在一起的手动挪开 */
-const REGION_NUDGE: Record<string, Pt> = {
-  chutian: { x: 40, y: -70 },
-  xiaoxiang: { x: 20, y: 70 },
-  wuling: { x: -90, y: 40 },
-};
-
-function regionAnchor(page: FolioPage): Pt {
-  const pts = page.stops
-    .map((s) => overviewCoord(s.id))
-    .filter((p): p is Pt => p !== null);
-  const x = pts.reduce((a, p) => a + p.x, 0) / (pts.length || 1);
-  const y = pts.reduce((a, p) => a + p.y, 0) / (pts.length || 1);
-  const n = REGION_NUDGE[page.id] ?? { x: 0, y: 0 };
-  return { x: x + n.x, y: y + n.y };
-}
-
-function MiniOverview({ onJump }: { onJump: (sectionId: string) => void }) {
-  const coastPath = useMemo(() => splineCenterPath(COASTLINE_PTS, 14), []);
-  const dots = useMemo(() => {
-    const seen = new Set<string>();
-    const out: Pt[] = [];
-    for (const page of FOLIO_PAGES) {
-      for (const s of page.stops) {
-        const p = overviewCoord(s.id);
-        if (!p) continue;
-        const k = `${p.x},${p.y}`;
-        if (seen.has(k)) continue;
-        seen.add(k);
-        out.push(p);
-      }
-    }
-    return out;
-  }, []);
-
-  return (
-    <svg
-      viewBox={`${MINI_VIEW.x} ${MINI_VIEW.y} ${MINI_VIEW.width} ${MINI_VIEW.height}`}
-      role="group"
-      aria-label="地域"
-      className="block h-auto w-full select-none"
-    >
-      <path
-        d={coastPath}
-        fill="none"
-        className="stroke-slate-300 dark:stroke-slate-700"
-        strokeWidth={3}
-        strokeDasharray="10 14"
-      />
-      {OVERVIEW_RIVERS.filter((r) => !r.dashed).map((r) => (
-        <path
-          key={r.id}
-          d={brushRiverPath(r.pts, r.mouthWidth * 1.6, 1.4, {
-            bothTaper: r.bothTaper,
-          })}
-          fill="var(--tone)"
-          opacity={0.35}
-        />
-      ))}
-      {dots.map((p) => (
-        <circle
-          key={`${p.x},${p.y}`}
-          cx={p.x}
-          cy={p.y}
-          r={7}
-          className="fill-slate-400 dark:fill-slate-500"
-        />
-      ))}
-      {FOLIO_PAGES.map((page) => {
-        const a = regionAnchor(page);
-        return (
-          <g
-            key={page.id}
-            role="button"
-            tabIndex={0}
-            aria-label={`跳到${page.title}`}
-            className="group cursor-pointer outline-none"
-            onClick={() => onJump(`region-${page.id}`)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                onJump(`region-${page.id}`);
-              }
-            }}
-          >
-            <rect
-              x={a.x - 90}
-              y={a.y - 60}
-              width={180}
-              height={90}
-              fill="transparent"
-            />
-            <text
-              x={a.x}
-              y={a.y}
-              textAnchor="middle"
-              paintOrder="stroke"
-              strokeWidth={14}
-              strokeLinejoin="round"
-              className="fill-slate-900 stroke-[#FAFAFA] font-serif font-semibold transition-colors group-hover:fill-(--tone) dark:fill-slate-100 dark:stroke-[#0B0F19]"
-              style={{ fontSize: 54 }}
-            >
-              {page.shortTitle}
-            </text>
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
-
-/** 册页数据按 M2 的小字号排的，这里字大一号，个别地名要换一边写 */
-const FOLIO_STOP_FIX: Record<number, Partial<Stop>> = {
-  43: { dir: "r" }, // 长白山：写在上方会压住「松花江」
-};
-
-const FOLIO_FONT = 17;
-
-/** 册页画幅按 3:4 留了大片空白；按河、地名与河名实际占到的范围裁紧，图就不会和列表隔得太远 */
-function folioBounds(page: FolioPage, stops: Stop[]) {
-  let x0 = Infinity,
-    y0 = Infinity,
-    x1 = -Infinity,
-    y1 = -Infinity;
-  const add = (x: number, y: number) => {
-    x0 = Math.min(x0, x);
-    y0 = Math.min(y0, y);
-    x1 = Math.max(x1, x);
-    y1 = Math.max(y1, y);
-  };
-  for (const r of page.rivers) {
-    for (const [x, y] of r.pts) add(x, y);
-    if (r.label) {
-      const n = [...r.name].length;
-      const size = r.label.large ? 22 : 14;
-      if (r.label.vertical) {
-        add(r.label.x, r.label.y - size);
-        add(r.label.x, r.label.y + n * (size + 2));
-      } else {
-        add(r.label.x, r.label.y - size);
-        add(r.label.x + n * size * 1.2, r.label.y);
-      }
-    }
-  }
-  for (const w of page.waterShapes ?? []) {
-    const nums = w.d.match(/-?\d+(\.\d+)?/g)?.map(Number) ?? [];
-    for (let i = 0; i + 1 < nums.length; i += 2) add(nums[i], nums[i + 1]);
-  }
-  for (const st of stops) {
-    const len = 4 * (FOLIO_FONT + 1.5) + GAP;
-    add(st.x, st.y);
-    if (st.dir === "r") add(st.x + len + 10, st.y);
-    if (st.dir === "l") add(st.x - len - 10, st.y);
-    if (st.dir === "a") add(st.x, st.y - (st.vertical ? len : GAP + FOLIO_FONT));
-    if (st.dir === "b") add(st.x, st.y + (st.vertical ? len : GAP + FOLIO_FONT));
-  }
-  const pad = 16;
-  return {
-    x: Math.max(0, x0 - pad),
-    y: Math.max(0, y0 - pad),
-    width: Math.min(FOLIO_W, x1 + pad) - Math.max(0, x0 - pad),
-    height: Math.min(FOLIO_H, y1 + pad) - Math.max(0, y0 - pad),
-  };
-}
-
-/** 一个地域的小图：手机竖幅原样排，不拖不缩 */
-function FolioMap({
-  page,
-  placeById,
-  selectedId,
-  kin,
-  reduce,
-  onPick,
-  places,
-}: {
-  page: FolioPage;
-  placeById: Map<number, Place>;
-  selectedId: number | null;
-  kin: Set<number>;
-  reduce: boolean;
-  onPick: (id: number) => void;
-  places: Place[];
-}) {
-  const stops = useMemo<Stop[]>(
-    () => page.stops.map((s) => ({ ...s, ...FOLIO_STOP_FIX[s.id] })),
-    [page],
-  );
-  const box = useMemo(() => folioBounds(page, stops), [page, stops]);
-  const here = page.stops.some((s) => s.id === selectedId);
-  const dimmed = selectedId !== null && here;
-  const selected = here && selectedId ? (placeById.get(selectedId) ?? null) : null;
-  const threads = useMemo(
-    () =>
-      threadsOf(selected, places, (id) => {
-        const s = stops.find((st) => st.id === id);
-        return s ? { x: s.x, y: s.y } : null;
-      }),
-    [selected, places, stops],
-  );
-
-  return (
-    <svg
-      viewBox={`${box.x} ${box.y} ${box.width} ${box.height}`}
-      role="group"
-      aria-label={`${page.title}图`}
-      className="mx-auto block h-auto w-full max-w-md select-none"
-    >
-      {page.waterShapes?.map((w, i) => (
-        <Water key={i} d={w.d} kind={w.kind} dimmed={dimmed} />
-      ))}
-      {page.rivers.map((r) => (
-        <PlainRiver
-          key={r.id}
-          river={r}
-          dimmed={dimmed}
-          reduce={reduce}
-          labelSize={{ large: 22, small: 14 }}
-        />
-      ))}
-      <AnimatePresence>
-        {threads.map((th) => (
-          <Thread key={th.key} from={th.from} to={th.to} reduce={reduce} />
-        ))}
-      </AnimatePresence>
-      {stops.map((stop) => {
-        const place = placeById.get(stop.id);
-        if (!place) return null;
-        return (
-          <StopMark
-            key={stop.id}
-            stop={stop}
-            name={place.name}
-            ariaLabel={place.fullName ?? place.name}
-            state={here ? stateOf(stop.id, selectedId, kin) : kin.has(stop.id) ? "kin" : "rest"}
-            fontSize={FOLIO_FONT}
-            hitRadius={22}
-            onPick={() => onPick(stop.id)}
-          />
-        );
-      })}
-    </svg>
-  );
-}
-
-function PlaceRow({
-  place,
-  state,
-  onPick,
-}: {
-  place: Place;
-  state: StopState;
-  onPick: () => void;
-}) {
-  const t = useTranslations("places");
-  const { quote, title } = firstQuote(place);
-  const venue = !quote && place.entries[0]?.relation === "venue";
-  const lit = state === "current" || state === "kin";
-  return (
-    <li id={`place-${place.id}`}>
-      <button
-        type="button"
-        aria-pressed={state === "current"}
-        onClick={onPick}
-        className="block w-full cursor-pointer py-3.5 text-left"
-      >
-        <span className="flex items-baseline justify-between gap-4">
-          <span
-            className={`min-w-0 font-serif text-[17px] transition-colors ${
-              lit
-                ? "text-(--tone)"
-                : "text-slate-900 dark:text-slate-100"
-            } ${state === "current" ? "font-semibold" : ""}`}
-          >
-            {place.name}
-          </span>
-          <span className="shrink-0 text-xs tracking-[0.2em] text-slate-400 dark:text-slate-500">
-            {place.region.split(" · ").slice(-1)[0]}
-          </span>
-        </span>
-        <span className="mt-1 block font-kaiti text-sm leading-[1.85] text-slate-500 wrap-break-word dark:text-slate-400">
-          {quote ? `「${quote}」` : venue ? `${t("venue")} ` : ""}
-          <span className="text-slate-400 dark:text-slate-500">《{title}》</span>
-        </span>
-      </button>
-    </li>
-  );
-}
-
-function MobileAtlas({
+function MobileAxis({
   places,
   placeById,
   siblingsOf,
@@ -1173,6 +1083,7 @@ function MobileAtlas({
 }) {
   const t = useTranslations("places");
   const isNarrow = useMediaQuery("(max-width: 1023px)");
+  const svgRef = useRef<SVGSVGElement>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const selected = selectedId ? (placeById.get(selectedId) ?? null) : null;
   const kin = useMemo(
@@ -1180,33 +1091,63 @@ function MobileAtlas({
     [selected, siblingsOf],
   );
 
-  const placed = useMemo(
-    () => new Set(FOLIO_PAGES.flatMap((p) => p.stops.map((s) => s.id))),
-    [],
+  const stops = useMemo(
+    () =>
+      AXIS_STOPS.map((s) => {
+        const place = placeById.get(s.id);
+        return place ? fitStop(s, place.name) : s;
+      }),
+    [placeById],
   );
+  const stopById = useMemo(() => new Map(stops.map((s) => [s.id, s])), [stops]);
+
+  const placed = useMemo(() => new Set(stops.map((s) => s.id)), [stops]);
   const elsewhere = places.filter((p) => !placed.has(p.id));
 
-  const jump = (id: string) => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    window.scrollTo({
-      top: el.getBoundingClientRect().top + window.scrollY - 80,
-      behavior: reduce ? "auto" : "smooth",
-    });
+  // 选中的一站挪到屏幕上部约四分之一处，底部面板升起来也盖不住它和同曲的弧线
+  const reveal = useCallback(
+    (id: number) => {
+      const stop = stopById.get(id);
+      const svg = svgRef.current;
+      if (!stop || !svg) return;
+      const rect = svg.getBoundingClientRect();
+      const scale = rect.width / HANGING_W;
+      const top =
+        rect.top + window.scrollY + (stop.y - AXIS.y) * scale - window.innerHeight * 0.26;
+      window.scrollTo({ top: Math.max(0, top), behavior: reduce ? "auto" : "smooth" });
+    },
+    [stopById, reduce],
+  );
+
+  const pick = (id: number) => {
+    setSelectedId(id);
+    reveal(id);
   };
 
-  // 在面板里点「同一首歌还到过」：换成那一处，并把页面挪到它那一行，收起面板时正好看到
-  const goSibling = (id: number) => {
-    setSelectedId(id);
-    document
-      .getElementById(`place-${id}`)
-      ?.scrollIntoView({ block: "center", behavior: "auto" });
-  };
+  // 同曲弧线往中线外侧拱开，不压地名
+  const threads = useMemo(() => {
+    if (!selected) return [];
+    return threadsOf(selected, places, (id) => {
+      const s = stopById.get(id);
+      return s ? { x: s.x, y: s.y } : null;
+    }).map((th) => {
+      const [a, b] = th.from.y <= th.to.y ? [th.from, th.to] : [th.to, th.from];
+      const bulge = Math.min(110, 34 + (b.y - a.y) * 0.16);
+      const side = a.x + b.x > HANGING_W ? -1 : 1;
+      return {
+        ...th,
+        ctrl: { x: (a.x + b.x) / 2 + side * bulge, y: (a.y + b.y) / 2 },
+      };
+    });
+  }, [selected, places, stopById]);
+
+  const dimmed = selected !== null;
+  const prefix = "plain-axis";
 
   return (
     <div className="lg:hidden">
-      <main className="px-6 pt-32 pb-32">
-        <header className="flex items-end gap-6">
+      <main className="pt-32 pb-24">
+        <header className="flex items-end gap-6 px-6">
           <h1
             id={TOP_ID}
             className="shrink-0 font-calligraphy text-7xl leading-none text-slate-900 [writing-mode:vertical-rl] dark:text-slate-50"
@@ -1225,70 +1166,148 @@ function MobileAtlas({
           </div>
         </header>
 
-        <div className="mt-14">
-          <MiniOverview onJump={jump} />
-          <p className="mt-3 text-center text-xs tracking-[0.25em] text-slate-400 dark:text-slate-500">
-            点地域名跳到那一节
-          </p>
-        </div>
+        <p className="mt-12 text-center text-xs tracking-[0.3em] text-slate-400 dark:text-slate-500">
+          自入海口溯流而上 · 点地名读词句
+        </p>
 
-        {FOLIO_PAGES.map((page) => {
-          const rows = page.stops
-            .map((s) => placeById.get(s.id))
-            .filter((p): p is Place => p !== undefined);
-          return (
-            <section
-              key={page.id}
-              id={`region-${page.id}`}
-              className="pt-16"
+        {/* 各段的锚点叠在图上，顶栏目录按它们跳转、标出读到哪一段 */}
+        <div className="relative mt-2" onClick={() => setSelectedId(null)}>
+          {HANGING_CHAPTERS.map((ch) => (
+            <div
+              key={ch.id}
+              id={`axis-${ch.id}`}
+              aria-hidden
+              className="pointer-events-none absolute inset-x-0"
+              style={{ top: `${((ch.y - 60 - AXIS.y) / AXIS.height) * 100}%` }}
+            />
+          ))}
+          <svg
+            ref={svgRef}
+            viewBox={`0 ${AXIS.y} ${HANGING_W} ${AXIS.height}`}
+            role="group"
+            aria-label="河图志 · 溯洄"
+            className="mx-auto block h-auto w-full max-w-md select-none"
+          >
+            <MapDefs prefix={prefix} />
+
+            {/* 入海口的海波 */}
+            <g style={{ opacity: dimmed ? 0.35 : 1 }}>
+              <SeaWave x={215} y={222} scale={1.3} />
+            </g>
+
+            <g
+              className="transition-opacity duration-500"
+              style={{ opacity: dimmed ? 0.45 : 1 }}
             >
-              <SectionHeading label={page.title}>
-                <span className="text-xs tracking-[0.2em] text-slate-400 dark:text-slate-500">
-                  {rows.length} 处
-                </span>
-              </SectionHeading>
-              <p className="mt-3 text-xs tracking-[0.25em] text-slate-400 dark:text-slate-500">
-                {page.subtitle}
-              </p>
-              <div className="mt-6">
-                <FolioMap
-                  page={page}
-                  placeById={placeById}
-                  selectedId={selectedId}
-                  kin={kin}
-                  reduce={reduce}
-                  places={places}
-                  onPick={setSelectedId}
-                />
-              </div>
-              <ul className="mt-4 divide-y divide-slate-200/70 dark:divide-slate-800">
-                {rows.map((place) => (
-                  <PlaceRow
-                    key={place.id}
-                    place={place}
-                    state={stateOf(place.id, selectedId, kin)}
-                    onPick={() => setSelectedId(place.id)}
-                  />
-                ))}
-              </ul>
-            </section>
-          );
-        })}
+              {HANGING_MOUNTAINS.map((m) => (
+                <Mountain key={m.id} m={m} prefix={prefix} />
+              ))}
+            </g>
 
-        {elsewhere.length > 0 && (
-          <section className="pt-16">
-            <SectionHeading label={t("elsewhere")} />
-            <ul className="mt-6 divide-y divide-slate-200/70 dark:divide-slate-800">
-              {elsewhere.map((place) => (
-                <PlaceRow
-                  key={place.id}
-                  place={place}
-                  state={stateOf(place.id, selectedId, kin)}
-                  onPick={() => setSelectedId(place.id)}
+            {/* 段名：贴着画幅边竖写的刻本大字，只作分段的提示 */}
+            <g
+              className="pointer-events-none transition-opacity duration-500"
+              style={{ opacity: dimmed ? 0.12 : 0.4 }}
+            >
+              {HANGING_CHAPTERS.map((ch) => {
+                const x = ch.side === "r" ? 396 : 24;
+                return (
+                  <g key={ch.id}>
+                    <g
+                      className="fill-slate-900 font-calligraphy dark:fill-slate-100"
+                      style={{ fontSize: 22 }}
+                    >
+                      {[...ch.name].map((c, i) => (
+                        <text key={i} x={x} y={ch.y + i * 24} textAnchor="middle">
+                          {c}
+                        </text>
+                      ))}
+                    </g>
+                    <line
+                      x1={x}
+                      y1={ch.y + 100}
+                      x2={x}
+                      y2={ch.y + 130}
+                      stroke="var(--tone)"
+                      strokeWidth={0.9}
+                    />
+                  </g>
+                );
+              })}
+            </g>
+
+            <ellipse
+              cx={210}
+              cy={1322}
+              rx={44}
+              ry={26}
+              fill={`url(#${prefix}-lake)`}
+              stroke="var(--tone)"
+              strokeOpacity={0.4}
+              strokeWidth={0.8}
+              className="transition-opacity duration-500"
+              style={{ opacity: dimmed ? 0.4 : 1 }}
+            />
+
+            {HANGING_RIVERS.map((r) => (
+              <PlainRiver
+                key={r.id}
+                river={r}
+                dimmed={dimmed}
+                reduce={reduce}
+                labelSize={{ large: 24, small: 14 }}
+              />
+            ))}
+
+            <AnimatePresence>
+              {threads.map((th) => (
+                <Thread
+                  key={th.key}
+                  from={th.from}
+                  to={th.to}
+                  ctrl={th.ctrl}
+                  reduce={reduce}
                 />
               ))}
-            </ul>
-          </section>
+            </AnimatePresence>
+
+            {stops.map((stop) => {
+              const place = placeById.get(stop.id);
+              if (!place) return null;
+              return (
+                <StopMark
+                  key={stop.id}
+                  stop={stop}
+                  name={place.name}
+                  ariaLabel={place.fullName ?? place.name}
+                  state={stateOf(stop.id, selectedId, kin)}
+                  fontSize={AXIS_FONT}
+                  hitRadius={19}
+                  onPick={() => pick(stop.id)}
+                />
+              );
+            })}
+          </svg>
+        </div>
+
+        <p className="mt-10 text-center font-kaiti text-sm text-slate-400 dark:text-slate-500">
+          到此已是源头
+        </p>
+
+        {elsewhere.length > 0 && (
+          <p className="mt-10 px-6 text-xs leading-loose tracking-[0.2em] text-slate-400 dark:text-slate-500">
+            {t("elsewhere")}
+            {elsewhere.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setSelectedId(p.id)}
+                className="ml-3 cursor-pointer tracking-widest text-(--tone)"
+              >
+                {p.name}
+              </button>
+            ))}
+          </p>
         )}
       </main>
 
@@ -1299,7 +1318,10 @@ function MobileAtlas({
             if (!next) setSelectedId(null);
           }}
         >
+          {/* 遮罩不着色：面板上方要露出这一站和同曲的弧线 */}
           <DrawerContent
+            transparentBackdrop
+            className="max-h-[58dvh]"
             title={selected ? (selected.fullName ?? selected.name) : ""}
             description={selected ? `${selected.name}的词句与出处` : undefined}
           >
@@ -1311,7 +1333,7 @@ function MobileAtlas({
                 <PlainReading
                   place={selected}
                   siblings={siblingsOf(selected)}
-                  onGo={goSibling}
+                  onGo={pick}
                   compact
                 />
               </div>
@@ -1349,7 +1371,14 @@ export default function PlainClient({ places }: { places: Place[] }) {
   const count = t("count", { places: places.length, songs: songCount });
 
   return (
-    <div className="min-h-svh bg-[#FAFAFA] text-slate-800 dark:bg-[#0B0F19] dark:text-slate-200">
+    <div
+      className={`relative min-h-svh bg-[#FAFAFA] text-slate-800 dark:bg-[#0B0F19] dark:text-slate-200 ${THEME_VARS}`}
+    >
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 top-0 h-[70vh]"
+        style={WASH_STYLE}
+      />
       <TopBar
         exit={{ kind: "logo" }}
         nav={
@@ -1360,7 +1389,7 @@ export default function PlainClient({ places }: { places: Place[] }) {
             <div className="min-w-0 lg:hidden">
               <SectionPlaceNav
                 title={t("title")}
-                items={MOBILE_SECTIONS}
+                items={AXIS_SECTIONS}
                 tocLabel="目录"
               />
             </div>
@@ -1374,7 +1403,7 @@ export default function PlainClient({ places }: { places: Place[] }) {
         count={count}
         reduce={reduce}
       />
-      <MobileAtlas
+      <MobileAxis
         places={places}
         placeById={placeById}
         siblingsOf={siblingsOf}

@@ -148,7 +148,8 @@ export default function ScoreSection({
                 onError={() => setFailed(true)}
               />
               <span className="absolute inset-x-0 bottom-0 h-32 bg-linear-to-t from-white via-white/80 to-transparent flex items-end justify-center pb-5">
-                <span className="text-xs tracking-[0.3em] text-ink-muted group-hover:text-ink transition-colors">
+                {/* 谱面是固定的白底，不随主题变，所以这里不用深色下会变浅的墨色 */}
+                <span className="text-xs tracking-[0.3em] text-slate-500 group-hover:text-slate-900 transition-colors">
                   {t("expandScore")}
                 </span>
               </span>

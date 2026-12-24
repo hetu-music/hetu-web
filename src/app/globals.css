@@ -44,7 +44,7 @@
   --color-ink-prose: oklch(37.2% 0.044 257.287);
   --color-ink-note: oklch(44.6% 0.043 257.281);
   --color-ink-muted: oklch(55.4% 0.046 257.417);
-  --color-ink-meta: oklch(62% 0.04 256.788);
+  --color-ink-meta: oklch(70.4% 0.04 256.788);
   --color-ink-faint: oklch(86.9% 0.022 252.894);
 }
 
@@ -75,7 +75,7 @@
   --color-ink-prose: oklch(86.9% 0.022 252.894);
   --color-ink-note: oklch(70.4% 0.04 256.788);
   --color-ink-muted: oklch(70.4% 0.04 256.788);
-  --color-ink-meta: oklch(59% 0.046 257.417);
+  --color-ink-meta: oklch(55.4% 0.046 257.417);
   --color-ink-faint: oklch(44.6% 0.043 257.281);
 }
 

@@ -26,13 +26,15 @@ export default function EnqueueButton({
   size = 15,
 }: EnqueueButtonProps) {
   const { user, loaded } = useUserContext();
-  const { queue, enqueue } = usePlayerStore();
+  // 逐项订阅：只在「是否已在队列」翻转时重渲
+  const alreadyInQueue = usePlayerStore((s) =>
+    s.queue.some((t) => t.songId === songId),
+  );
+  const enqueue = usePlayerStore((s) => s.enqueue);
   const [justAdded, setJustAdded] = useState(false);
 
   const hasBenefits = loaded && !!user?.hasBenefits;
   if (!hasBenefits || !hasAudio) return null;
-
-  const alreadyInQueue = queue.some((t) => t.songId === songId);
 
   const handleClick = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -51,7 +53,7 @@ export default function EnqueueButton({
         "rounded-lg p-2 transition-all duration-200",
         alreadyInQueue || justAdded
           ? "text-(--tone) bg-(--tone)/10 cursor-default"
-          : "text-slate-400 dark:text-slate-500 hover:text-(--tone) hover:bg-(--tone)/10",
+          : "text-ink-meta hover:text-(--tone) hover:bg-(--tone)/10",
         className,
       )}
     >

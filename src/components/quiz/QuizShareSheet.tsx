@@ -16,6 +16,7 @@ import {
 import type { QuizResultView } from "@/lib/quiz/views";
 import { copyPageLink } from "@/lib/utils/share";
 import { getCoverUrl } from "@/lib/utils/utils-song";
+import { cn } from "@/lib/utils/utils";
 import { useLocale, useTranslations } from "next-intl";
 import { useTheme } from "next-themes";
 import { useCallback, useEffect, useState } from "react";
@@ -248,13 +249,18 @@ export default function QuizShareSheet({ open, onOpenChange, result }: Props) {
               className="max-h-[55dvh] w-auto rounded-md ring-1 ring-slate-900/5 dark:ring-white/10"
             />
             {!isDesktop && (
-              <p className="mt-4 font-kaiti text-sm text-slate-400">
+              <p className="mt-4 font-kaiti text-sm text-ink-muted">
                 {t("card.hint")}
               </p>
             )}
           </>
         ) : (
-          <p className="font-kaiti text-slate-400">
+          <p
+            className={cn(
+              "font-kaiti",
+              card === "error" ? "text-ink-muted" : "text-ink-meta",
+            )}
+          >
             {card === "error" ? t("card.failed") : t("card.generating")}
           </p>
         )}

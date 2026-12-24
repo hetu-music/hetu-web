@@ -117,7 +117,7 @@ export default function HeroSection({ songCount }: HeroSectionProps) {
                 duration: 0.35,
                 ease: [0.25, 1, 0.5, 1],
               }}
-              className="font-light text-base md:text-[18px] leading-relaxed mb-0 flex flex-wrap items-center select-none font-kaiti text-ink-muted"
+              className="font-light text-base md:text-[18px] leading-relaxed mb-0 flex flex-wrap items-center select-none font-kaiti text-ink-note"
             >
               {currentText.split("").map((char, i) => (
                 <motion.span

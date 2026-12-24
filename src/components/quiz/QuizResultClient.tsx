@@ -70,7 +70,7 @@ export default function QuizResultClient({ result }: Props) {
               {t("result.secondary", { motto: result.secondary.motto })}
             </p>
           )}
-          <p className="mx-auto mt-8 max-w-md font-kaiti text-lg leading-loose text-balance text-ink-muted md:max-w-xl">
+          <p className="mx-auto mt-8 max-w-md font-kaiti text-lg leading-loose text-balance text-ink-note md:max-w-xl">
             {result.persona.description}
           </p>
         </motion.header>

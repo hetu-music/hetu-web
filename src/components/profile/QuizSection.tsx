@@ -147,7 +147,7 @@ function LatestRecord({
           {t("secondary", { motto: result.secondary.motto })}
         </p>
       )}
-      <p className="mt-6 max-w-xl font-kaiti text-[15px] leading-[1.85] text-ink-muted">
+      <p className="mt-6 max-w-xl font-kaiti text-[15px] leading-[1.85] text-ink-note">
         {result.persona.description}
       </p>
 

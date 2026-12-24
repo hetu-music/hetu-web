@@ -93,7 +93,7 @@ export default function AuthShell({
                 <h1 className="font-serif text-5xl md:text-6xl font-semibold leading-[1.1] tracking-tight text-ink">
                   {heading}
                 </h1>
-                <p className="mt-5 font-kaiti text-[15px] leading-[2.05] text-ink-muted">
+                <p className="mt-5 font-kaiti text-[15px] leading-[2.05] text-ink-note">
                   {subtitle}
                 </p>
                 {email && (

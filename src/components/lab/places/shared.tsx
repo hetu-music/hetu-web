@@ -382,14 +382,15 @@ export function SealStamp({
 export function LabModeNav({
   active,
 }: {
-  active: "xiang" | "atlas" | "plain" | "scroll" | "qinglv";
+  active: "zi" | "xiang" | "atlas" | "plain" | "scroll" | "qinglv";
 }) {
   const items: {
-    key: "xiang" | "atlas" | "plain" | "scroll" | "qinglv";
+    key: "zi" | "xiang" | "atlas" | "plain" | "scroll" | "qinglv";
     label: string;
     shortLabel: string;
     href: string;
   }[] = [
+    { key: "zi", label: "字图", shortLabel: "字图", href: "/lab/places/zi" },
     { key: "xiang", label: "湘水", shortLabel: "湘水", href: "/lab/places/xiang" },
     { key: "atlas", label: "绢本舆图", shortLabel: "舆图", href: "/lab/places/atlas" },
     { key: "plain", label: "素本舆图", shortLabel: "素本", href: "/lab/places/plain" },

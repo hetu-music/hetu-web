@@ -1479,7 +1479,7 @@ CREATE TABLE IF NOT EXISTS "public"."song_audio_analysis" (
 ALTER TABLE "public"."song_audio_analysis" OWNER TO "postgres";
 
 
-COMMENT ON TABLE "public"."song_audio_analysis" IS '机器从音频测得的声律数据，挂在歌上，不随发布，脚本按 song_id 覆盖。测不准的列留空。人工更正写在脚本旁的更正表里，不直接改这里';
+COMMENT ON TABLE "public"."song_audio_analysis" IS '机器从音频测得的声律数据，挂在歌上，不随发布。测不准的列留空，人工更正直接改这里的值';
 
 
 
@@ -1487,7 +1487,7 @@ COMMENT ON COLUMN "public"."song_audio_analysis"."bpm" IS '每分钟拍数；中
 
 
 
-COMMENT ON COLUMN "public"."song_audio_analysis"."key_do" IS '简谱「1=」的音名；中途转调的记主要段落';
+COMMENT ON COLUMN "public"."song_audio_analysis"."key_do" IS '开头的调，简谱「1=」的音名；中途转调的见 song_key_changes';
 
 
 
@@ -1639,6 +1639,54 @@ ALTER VIEW "public"."published_song_instruments" OWNER TO "postgres";
 
 
 COMMENT ON VIEW "public"."published_song_instruments" IS '线上版本的配器，带乐器名与类别';
+
+
+
+CREATE TABLE IF NOT EXISTS "public"."song_key_changes" (
+    "song_id" bigint NOT NULL,
+    "start_at" numeric(8,3) NOT NULL,
+    "key_do" "text" NOT NULL,
+    "key_mode" "text",
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    CONSTRAINT "song_key_changes_key_do_check" CHECK (("key_do" = ANY (ARRAY['C'::"text", 'Db'::"text", 'D'::"text", 'Eb'::"text", 'E'::"text", 'F'::"text", 'F#'::"text", 'G'::"text", 'Ab'::"text", 'A'::"text", 'Bb'::"text", 'B'::"text"]))),
+    CONSTRAINT "song_key_changes_key_mode_check" CHECK (("key_mode" = ANY (ARRAY['major'::"text", 'minor'::"text"]))),
+    CONSTRAINT "song_key_changes_start_at_check" CHECK (("start_at" > (0)::numeric))
+);
+
+
+ALTER TABLE "public"."song_key_changes" OWNER TO "postgres";
+
+
+COMMENT ON TABLE "public"."song_key_changes" IS '中途转调，一次一行；开头的调在 song_audio_analysis。没有行表示没有记录到转调，不等于确认不转调';
+
+
+
+COMMENT ON COLUMN "public"."song_key_changes"."start_at" IS '从第几秒起换成这个调，到下一次转调或曲终为止';
+
+
+
+COMMENT ON COLUMN "public"."song_key_changes"."key_do" IS '换成的调，简谱「1=」的音名';
+
+
+
+COMMENT ON COLUMN "public"."song_key_changes"."key_mode" IS '旋律以 1 为家是 major，以 6 为家是 minor；说不准（如只在间奏里）留空';
+
+
+
+CREATE OR REPLACE VIEW "public"."published_song_key_changes" WITH ("security_invoker"='true') AS
+ SELECT "k"."song_id",
+    "k"."start_at",
+    "k"."key_do",
+    "k"."key_mode"
+   FROM ("public"."songs" "s"
+     JOIN "public"."song_key_changes" "k" ON (("k"."song_id" = "s"."id")))
+  WHERE ("s"."live_version_id" IS NOT NULL);
+
+
+ALTER VIEW "public"."published_song_key_changes" OWNER TO "postgres";
+
+
+COMMENT ON VIEW "public"."published_song_key_changes" IS '在线的歌的中途转调';
 
 
 
@@ -2128,6 +2176,11 @@ ALTER TABLE ONLY "public"."song_instruments"
 
 
 
+ALTER TABLE ONLY "public"."song_key_changes"
+    ADD CONSTRAINT "song_key_changes_pkey" PRIMARY KEY ("song_id", "start_at");
+
+
+
 ALTER TABLE ONLY "public"."song_links"
     ADD CONSTRAINT "song_links_pkey" PRIMARY KEY ("song_id", "platform");
 
@@ -2557,6 +2610,11 @@ ALTER TABLE ONLY "public"."song_instruments"
 
 
 
+ALTER TABLE ONLY "public"."song_key_changes"
+    ADD CONSTRAINT "song_key_changes_song_id_fkey" FOREIGN KEY ("song_id") REFERENCES "public"."song_audio_analysis"("song_id") ON DELETE CASCADE;
+
+
+
 ALTER TABLE ONLY "public"."song_links"
     ADD CONSTRAINT "song_links_song_id_fkey" FOREIGN KEY ("song_id") REFERENCES "public"."songs"("id") ON DELETE CASCADE;
 
@@ -2772,6 +2830,9 @@ CREATE POLICY "song_imagery_staff" ON "public"."song_imagery" TO "authenticated"
 
 
 ALTER TABLE "public"."song_instruments" ENABLE ROW LEVEL SECURITY;
+
+
+ALTER TABLE "public"."song_key_changes" ENABLE ROW LEVEL SECURITY;
 
 
 ALTER TABLE "public"."song_links" ENABLE ROW LEVEL SECURITY;
@@ -3449,6 +3510,14 @@ GRANT ALL ON TABLE "public"."song_instruments" TO "service_role";
 
 
 GRANT ALL ON TABLE "public"."published_song_instruments" TO "service_role";
+
+
+
+GRANT ALL ON TABLE "public"."song_key_changes" TO "service_role";
+
+
+
+GRANT ALL ON TABLE "public"."published_song_key_changes" TO "service_role";
 
 
 

@@ -76,6 +76,15 @@ export const TABLES = {
   SONG_COLLATIONS: "song_collations", // 校记：管理员写在歌词上的勘误
   SONG_COLLATION_REVISERS: "song_collation_revisers", // 校记、补遗的订者名单
 
+  // 声律勘鉴（见 AUDIO.md）
+  SONG_AUDIO_ANALYSIS: "song_audio_analysis", // 机器测量（速度、调、音域），挂在歌上，不随发布
+  PUBLISHED_SONG_AUDIO_ANALYSIS: "published_song_audio_analysis", // 视图：在线的歌的测量
+  INSTRUMENTS: "instruments", // 乐器词表，不分版本
+  SONG_INSTRUMENTS: "song_instruments", // 配器标注，挂在版本上
+  PUBLISHED_SONG_INSTRUMENTS: "published_song_instruments", // 视图：线上版本的配器，带 song_id、乐器名
+  SONG_VOCAL_TRAITS: "song_vocal_traits", // 唱法标注，挂在版本上
+  PUBLISHED_SONG_VOCAL_TRAITS: "published_song_vocal_traits", // 视图：线上版本的唱法，带 song_id
+
   // 用户与互动表
   USERS: "users",
   COLLECTIONS: "collections",

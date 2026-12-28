@@ -16,6 +16,8 @@ export default defineConfig(
       "out/**",
       "build/**",
       "dist/**",
+      "coverage/**",
+      "samples/**",
       ".env*",
       "public/**",
       "*.config.js",

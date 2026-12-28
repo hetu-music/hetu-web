@@ -6,6 +6,7 @@ import { apiGetUsers, apiUpdateUser } from "@/lib/api/client-api";
 import { isStaff, ROLE_LABEL, type Role } from "@/lib/auth/roles";
 import type { UserRecord, UserUpdatePayload } from "@/lib/types";
 import { cn } from "@/lib/utils/utils";
+import BotKeySection from "./BotKeySection";
 import {
   AdminOptions,
   AdminToolbar,
@@ -376,6 +377,11 @@ export default function UserManagePanel() {
                             <dd className="mt-1 font-kaiti leading-relaxed text-ink-prose">
                               {user.intro}
                             </dd>
+                          </div>
+                        )}
+                        {user.role === "bot" && (
+                          <div className="col-span-2 sm:col-span-4">
+                            <BotKeySection userId={user.id} />
                           </div>
                         )}
                         {user.can_stream && (

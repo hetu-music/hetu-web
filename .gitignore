@@ -47,3 +47,6 @@ next-env.d.ts
 /public/workbox-*.js
 map.csv
 samples
+
+# python
+__pycache__/

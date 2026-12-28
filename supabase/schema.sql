@@ -661,6 +661,61 @@ $$;
 ALTER FUNCTION "public"."record_audit_log"() OWNER TO "postgres";
 
 
+CREATE OR REPLACE FUNCTION "public"."revoke_bot_key"("p_user_id" "uuid") RETURNS "void"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO ''
+    AS $$
+begin
+  perform public.assert_role(array['super']);
+
+  delete from public.bot_keys where user_id = p_user_id;
+  if not found then
+    raise exception '这个账号没有密钥' using errcode = 'P0002';
+  end if;
+
+  insert into public.audit_logs (table_name, action_type, user_id, old_data)
+  values ('bot_keys', 'DELETE', auth.uid(), jsonb_build_object('user_id', p_user_id));
+end;
+$$;
+
+
+ALTER FUNCTION "public"."revoke_bot_key"("p_user_id" "uuid") OWNER TO "postgres";
+
+
+CREATE OR REPLACE FUNCTION "public"."set_bot_key"("p_user_id" "uuid", "p_key_hash" "text") RETURNS "void"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO ''
+    AS $$
+declare
+  target_role text;
+  replaced boolean;
+begin
+  perform public.assert_role(array['super']);
+
+  select role into target_role from public.users where id = p_user_id for update;
+  if not found then
+    raise exception '用户不存在' using errcode = 'P0002';
+  end if;
+  if target_role <> 'bot' then
+    raise exception '只能给机器人账号生成密钥' using errcode = 'P0001';
+  end if;
+
+  delete from public.bot_keys where user_id = p_user_id;
+  replaced := found;
+  insert into public.bot_keys (user_id, key_hash, created_by)
+  values (p_user_id, p_key_hash, auth.uid());
+
+  -- 不用 record_audit_log：它会把哈希也写进日志
+  insert into public.audit_logs (table_name, action_type, user_id, new_data)
+  values ('bot_keys', case when replaced then 'UPDATE' else 'INSERT' end, auth.uid(),
+          jsonb_build_object('user_id', p_user_id));
+end;
+$$;
+
+
+ALTER FUNCTION "public"."set_bot_key"("p_user_id" "uuid", "p_key_hash" "text") OWNER TO "postgres";
+
+
 CREATE OR REPLACE FUNCTION "public"."song_collations_record_reviser"() RETURNS "trigger"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO ''
@@ -840,6 +895,27 @@ ALTER TABLE "public"."audit_logs" ALTER COLUMN "id" ADD GENERATED ALWAYS AS IDEN
     NO MAXVALUE
     CACHE 1
 );
+
+
+
+CREATE TABLE IF NOT EXISTS "public"."bot_keys" (
+    "user_id" "uuid" NOT NULL,
+    "key_hash" "text" NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "created_by" "uuid",
+    "last_used_at" timestamp with time zone,
+    CONSTRAINT "bot_keys_key_hash_check" CHECK (("key_hash" ~ '^[0-9a-f]{64}$'::"text"))
+);
+
+
+ALTER TABLE "public"."bot_keys" OWNER TO "postgres";
+
+
+COMMENT ON TABLE "public"."bot_keys" IS 'bot 接口的密钥，每个 bot 账号至多一把。只存哈希；写只经 set_bot_key、revoke_bot_key';
+
+
+
+COMMENT ON COLUMN "public"."bot_keys"."last_used_at" IS '最近一次用这把密钥调接口的时间；空 = 还没用过';
 
 
 
@@ -1479,7 +1555,7 @@ CREATE TABLE IF NOT EXISTS "public"."song_audio_analysis" (
 ALTER TABLE "public"."song_audio_analysis" OWNER TO "postgres";
 
 
-COMMENT ON TABLE "public"."song_audio_analysis" IS '机器从音频测得的声律数据，挂在歌上，不随发布，脚本按 song_id 覆盖。测不准的列留空。人工更正写在脚本旁的更正表里，不直接改这里';
+COMMENT ON TABLE "public"."song_audio_analysis" IS '机器从音频测得的声律数据，挂在歌上，不随发布。测不准的列留空，人工更正直接改这里的值';
 
 
 
@@ -1487,7 +1563,7 @@ COMMENT ON COLUMN "public"."song_audio_analysis"."bpm" IS '每分钟拍数；中
 
 
 
-COMMENT ON COLUMN "public"."song_audio_analysis"."key_do" IS '简谱「1=」的音名；中途转调的记主要段落';
+COMMENT ON COLUMN "public"."song_audio_analysis"."key_do" IS '开头的调，简谱「1=」的音名；中途转调的见 song_key_changes';
 
 
 
@@ -1639,6 +1715,54 @@ ALTER VIEW "public"."published_song_instruments" OWNER TO "postgres";
 
 
 COMMENT ON VIEW "public"."published_song_instruments" IS '线上版本的配器，带乐器名与类别';
+
+
+
+CREATE TABLE IF NOT EXISTS "public"."song_key_changes" (
+    "song_id" bigint NOT NULL,
+    "start_at" numeric(8,3) NOT NULL,
+    "key_do" "text" NOT NULL,
+    "key_mode" "text",
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    CONSTRAINT "song_key_changes_key_do_check" CHECK (("key_do" = ANY (ARRAY['C'::"text", 'Db'::"text", 'D'::"text", 'Eb'::"text", 'E'::"text", 'F'::"text", 'F#'::"text", 'G'::"text", 'Ab'::"text", 'A'::"text", 'Bb'::"text", 'B'::"text"]))),
+    CONSTRAINT "song_key_changes_key_mode_check" CHECK (("key_mode" = ANY (ARRAY['major'::"text", 'minor'::"text"]))),
+    CONSTRAINT "song_key_changes_start_at_check" CHECK (("start_at" > (0)::numeric))
+);
+
+
+ALTER TABLE "public"."song_key_changes" OWNER TO "postgres";
+
+
+COMMENT ON TABLE "public"."song_key_changes" IS '中途转调，一次一行；开头的调在 song_audio_analysis。没有行表示没有记录到转调，不等于确认不转调';
+
+
+
+COMMENT ON COLUMN "public"."song_key_changes"."start_at" IS '从第几秒起换成这个调，到下一次转调或曲终为止';
+
+
+
+COMMENT ON COLUMN "public"."song_key_changes"."key_do" IS '换成的调，简谱「1=」的音名';
+
+
+
+COMMENT ON COLUMN "public"."song_key_changes"."key_mode" IS '旋律以 1 为家是 major，以 6 为家是 minor；说不准（如只在间奏里）留空';
+
+
+
+CREATE OR REPLACE VIEW "public"."published_song_key_changes" WITH ("security_invoker"='true') AS
+ SELECT "k"."song_id",
+    "k"."start_at",
+    "k"."key_do",
+    "k"."key_mode"
+   FROM ("public"."songs" "s"
+     JOIN "public"."song_key_changes" "k" ON (("k"."song_id" = "s"."id")))
+  WHERE ("s"."live_version_id" IS NOT NULL);
+
+
+ALTER VIEW "public"."published_song_key_changes" OWNER TO "postgres";
+
+
+COMMENT ON VIEW "public"."published_song_key_changes" IS '在线的歌的中途转调';
 
 
 
@@ -1983,6 +2107,16 @@ ALTER TABLE ONLY "public"."audit_logs"
 
 
 
+ALTER TABLE ONLY "public"."bot_keys"
+    ADD CONSTRAINT "bot_keys_key_hash_key" UNIQUE ("key_hash");
+
+
+
+ALTER TABLE ONLY "public"."bot_keys"
+    ADD CONSTRAINT "bot_keys_pkey" PRIMARY KEY ("user_id");
+
+
+
 ALTER TABLE ONLY "public"."collections"
     ADD CONSTRAINT "collections_pkey" PRIMARY KEY ("user_id", "song_id");
 
@@ -2125,6 +2259,11 @@ ALTER TABLE ONLY "public"."song_imagery"
 
 ALTER TABLE ONLY "public"."song_instruments"
     ADD CONSTRAINT "song_instruments_pkey" PRIMARY KEY ("version_id", "instrument_id");
+
+
+
+ALTER TABLE ONLY "public"."song_key_changes"
+    ADD CONSTRAINT "song_key_changes_pkey" PRIMARY KEY ("song_id", "start_at");
 
 
 
@@ -2417,6 +2556,16 @@ ALTER TABLE ONLY "public"."audit_logs"
 
 
 
+ALTER TABLE ONLY "public"."bot_keys"
+    ADD CONSTRAINT "bot_keys_created_by_fkey" FOREIGN KEY ("created_by") REFERENCES "public"."users"("id") ON DELETE SET NULL;
+
+
+
+ALTER TABLE ONLY "public"."bot_keys"
+    ADD CONSTRAINT "bot_keys_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE CASCADE;
+
+
+
 ALTER TABLE ONLY "public"."collections"
     ADD CONSTRAINT "collections_song_id_fkey" FOREIGN KEY ("song_id") REFERENCES "public"."songs"("id") ON DELETE CASCADE;
 
@@ -2557,6 +2706,11 @@ ALTER TABLE ONLY "public"."song_instruments"
 
 
 
+ALTER TABLE ONLY "public"."song_key_changes"
+    ADD CONSTRAINT "song_key_changes_song_id_fkey" FOREIGN KEY ("song_id") REFERENCES "public"."song_audio_analysis"("song_id") ON DELETE CASCADE;
+
+
+
 ALTER TABLE ONLY "public"."song_links"
     ADD CONSTRAINT "song_links_song_id_fkey" FOREIGN KEY ("song_id") REFERENCES "public"."songs"("id") ON DELETE CASCADE;
 
@@ -2647,6 +2801,9 @@ CREATE POLICY "Enable users to view their own data only" ON "public"."collection
 
 
 ALTER TABLE "public"."audit_logs" ENABLE ROW LEVEL SECURITY;
+
+
+ALTER TABLE "public"."bot_keys" ENABLE ROW LEVEL SECURITY;
 
 
 ALTER TABLE "public"."collections" ENABLE ROW LEVEL SECURITY;
@@ -2772,6 +2929,9 @@ CREATE POLICY "song_imagery_staff" ON "public"."song_imagery" TO "authenticated"
 
 
 ALTER TABLE "public"."song_instruments" ENABLE ROW LEVEL SECURITY;
+
+
+ALTER TABLE "public"."song_key_changes" ENABLE ROW LEVEL SECURITY;
 
 
 ALTER TABLE "public"."song_links" ENABLE ROW LEVEL SECURITY;
@@ -3129,6 +3289,18 @@ GRANT ALL ON FUNCTION "public"."record_audit_log"() TO "service_role";
 
 
 
+REVOKE ALL ON FUNCTION "public"."revoke_bot_key"("p_user_id" "uuid") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."revoke_bot_key"("p_user_id" "uuid") TO "service_role";
+GRANT ALL ON FUNCTION "public"."revoke_bot_key"("p_user_id" "uuid") TO "authenticated";
+
+
+
+REVOKE ALL ON FUNCTION "public"."set_bot_key"("p_user_id" "uuid", "p_key_hash" "text") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."set_bot_key"("p_user_id" "uuid", "p_key_hash" "text") TO "service_role";
+GRANT ALL ON FUNCTION "public"."set_bot_key"("p_user_id" "uuid", "p_key_hash" "text") TO "authenticated";
+
+
+
 GRANT ALL ON FUNCTION "public"."song_collations_record_reviser"() TO "anon";
 GRANT ALL ON FUNCTION "public"."song_collations_record_reviser"() TO "authenticated";
 GRANT ALL ON FUNCTION "public"."song_collations_record_reviser"() TO "service_role";
@@ -3193,6 +3365,10 @@ GRANT ALL ON TABLE "public"."audit_logs" TO "service_role";
 
 
 GRANT ALL ON SEQUENCE "public"."audit_logs_id_seq" TO "service_role";
+
+
+
+GRANT ALL ON TABLE "public"."bot_keys" TO "service_role";
 
 
 
@@ -3449,6 +3625,14 @@ GRANT ALL ON TABLE "public"."song_instruments" TO "service_role";
 
 
 GRANT ALL ON TABLE "public"."published_song_instruments" TO "service_role";
+
+
+
+GRANT ALL ON TABLE "public"."song_key_changes" TO "service_role";
+
+
+
+GRANT ALL ON TABLE "public"."published_song_key_changes" TO "service_role";
 
 
 

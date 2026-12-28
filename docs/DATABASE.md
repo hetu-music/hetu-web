@@ -29,7 +29,7 @@
 基调词表   emotions
 地点      places（河图志，见 PLACES.md）
 乐器      instruments（声律勘鉴，见 AUDIO.md）
-用户      users
+用户      users ─ bot_keys（bot 接口的密钥，见 BOT.md）
 署名      credit_aliases
 独立内容   story_qjtx · quiz_results · audit_logs
 ```
@@ -224,7 +224,7 @@ imagery_motifs                            -- 词 → 可取的母题（primary /
 - 后台与 agent：用本人的 JWT，经 RLS；生命周期函数是 `SECURITY DEFINER`，函数里按 JWT 的角色检查。
 - 普通用户的写入：经服务端接口，用 service role（限流、校验都在接口里，直连 PostgREST 写不进去）。本人的读用自己的会话，经 RLS。
 
-**审计。** `record_audit_log` 触发器挂在：草稿的保存、三张编校表、`song_places`、`places`、`song_instruments`、`song_vocal_traits`、`instruments`、`song_links`、意象体系四张表、`emotions`、`credit_aliases`。`ensure_draft` 的整份复制不记（函数里设会话标记 `hetu.copying`，触发器跳过）；删歌、放弃草稿连带删掉的行也不记。生命周期操作由函数各记一条（`table_name = songs`）。读者数据不审计；`song_audio_analysis` 由脚本反复覆盖，也不审计。日志保留 90 天。
+**审计。** `record_audit_log` 触发器挂在：草稿的保存、三张编校表、`song_places`、`places`、`song_instruments`、`song_vocal_traits`、`instruments`、`song_links`、意象体系四张表、`emotions`、`credit_aliases`。`ensure_draft` 的整份复制不记（函数里设会话标记 `hetu.copying`，触发器跳过）；删歌、放弃草稿连带删掉的行也不记。生命周期操作由函数各记一条（`table_name = songs`）。`bot_keys` 由生成、吊销的函数记，日志里不带哈希。读者数据不审计；`song_audio_analysis` 由脚本反复覆盖，也不审计。日志保留 90 天。
 
 **缓存清单**（存了派生数据的地方）：
 

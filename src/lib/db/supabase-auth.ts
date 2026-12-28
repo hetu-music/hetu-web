@@ -2,6 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { createClient, type AuthError } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import type { NextRequest, NextResponse } from "next/server";
+import { roleOf, type Role } from "@/lib/auth/roles";
 
 /**
  * 📝 Supabase 客户端文件说明：
@@ -88,6 +89,37 @@ export async function verifyPassword(
   // 注销失败不影响核对结果：这次会话的 refresh token 没人拿得到，到期自然作废
   await client.auth.signOut({ scope: "local" }).catch(() => undefined);
   return null;
+}
+
+/**
+ * Exchanges a one-time login token for a session, without touching the request's cookies.
+ * For accounts the server acts as (the bot, see bot-auth).
+ *
+ * Always a throwaway client: supabase-js keeps the session in memory, so on a shared
+ * client every later request would run as this account.
+ */
+export async function exchangeTokenHash(
+  tokenHash: string,
+): Promise<{ accessToken: string; expiresAt: number; role: Role }> {
+  const { supabaseUrl, supabaseAnonKey } = supabaseEnv();
+  const client = createClient(supabaseUrl, supabaseAnonKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+  const { data, error } = await client.auth.verifyOtp({
+    token_hash: tokenHash,
+    type: "magiclink",
+  });
+  if (error) throw error;
+  if (!data.session) throw new Error("No session returned for login token");
+  return {
+    accessToken: data.session.access_token,
+    expiresAt: Date.now() + data.session.expires_in * 1000,
+    role: roleOf(data.session.user.app_metadata),
+  };
 }
 
 /**

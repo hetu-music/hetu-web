@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
-VERSION = "2"
+VERSION = "3"
 KEYS = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]  # must match the check on the table
 SCALE = np.array([1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1.0])  # scale degrees 1-7 within the 12 semitones
 LINE_SECONDS = 9  # a sung line is over by then, even without a next line
@@ -96,18 +96,16 @@ def key(notes: np.ndarray, chroma: np.ndarray, last: int | None) -> tuple[int, f
 
 
 def vocal_range(notes: np.ndarray, tonic: int) -> dict:
-    """Lowest, median and highest steady notes"""
+    """Lowest, median and highest notes, ignoring very short, off-scale or very quiet ones"""
     if not len(notes):
         return {}
     pitch = np.round(notes[:, 2]).astype(int)
     loud = notes[:, 3] - np.percentile(notes[:, 3], 90)
-    ok = (notes[:, 1] >= 0.12) & (SCALE[(pitch - tonic) % 12] > 0) & (loud > -14)
+    ok = (notes[:, 1] >= 0.12) & (SCALE[(pitch - tonic) % 12] > 0) & (loud > -17)
     good = []
     for p in np.unique(pitch[ok]):
         same = np.flatnonzero(ok & (pitch == p))
-        # counts as sung only if it occurs twice, or once both long and loud
-        if len(same) >= 2 or (notes[same[0], 1] >= 0.4 and loud[same[0]] > -8):
-            good.append((int(p), float(notes[same[np.argmax(notes[same, 1])], 0])))
+        good.append((int(p), float(notes[same[np.argmax(notes[same, 1])], 0])))
     if not good:
         return {}
     middle = np.repeat(pitch, np.maximum(1, (notes[:, 1] * 10).astype(int)))

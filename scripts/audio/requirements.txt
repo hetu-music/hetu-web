@@ -1,0 +1,10 @@
+# Python 3.13 dependencies for audio analysis; see docs/AUDIO.md, section 6
+# torch is the CUDA 12.8 build. It also runs without an Nvidia GPU, only much slower
+--extra-index-url https://download.pytorch.org/whl/cu128
+torch==2.11.0
+torchaudio==2.11.0
+demucs==4.1.0
+torchcrepe==0.0.24
+librosa==1.1.0
+numpy==2.5.5
+scipy==1.18.1

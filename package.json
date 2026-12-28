@@ -25,7 +25,9 @@
     "emotion:eval": "tsx --env-file=.env.local scripts/emotion-eval.ts",
     "emotion:label": "tsx --env-file=.env.local scripts/emotion-label.ts",
     "search:eval": "tsx --env-file=.env.local scripts/search-eval.ts",
-    "navidrome:sync": "tsx --env-file=.env.local scripts/navidrome-sync.ts"
+    "navidrome:sync": "tsx --env-file=.env.local scripts/navidrome-sync.ts",
+    "audio:songs": "tsx --env-file=.env.local scripts/audio/songs.ts",
+    "audio:write": "tsx --env-file=.env.local scripts/audio/write.ts"
   },
   "dependencies": {
     "@aws-sdk/client-cloudfront": "^3.1197.0",

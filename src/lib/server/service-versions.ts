@@ -32,7 +32,7 @@ export function userDb(accessToken: string): Db {
 }
 
 /** 数据库函数抛出的错误转成带状态码的：P0002 不存在，P0001 前置条件不满足，42501 没有权限 */
-function fromRpcError(error: { code?: string; message: string }): Error {
+export function fromRpcError(error: { code?: string; message: string }): Error {
   if (error.code === "P0002") return new SongVersionError(error.message, 404);
   if (error.code === "P0001") return new SongVersionError(error.message, 409);
   if (error.code === "42501") return new SongVersionError(error.message, 403);

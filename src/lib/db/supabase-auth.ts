@@ -92,15 +92,15 @@ export async function verifyPassword(
 }
 
 /**
- * Signs in on a throwaway in-memory client and returns the JWT, without touching the
- * request's cookies. For server-held accounts (the bot, see bot-auth).
+ * Exchanges a one-time login token for a session, without touching the request's cookies.
+ * For accounts the server acts as (the bot, see bot-auth).
+ *
+ * Always a throwaway client: supabase-js keeps the session in memory, so on a shared
+ * client every later request would run as this account.
  */
-export async function signInForSession(
-  email: string,
-  password: string,
-): Promise<
-  { accessToken: string; expiresAt: number; role: Role } | { error: AuthError }
-> {
+export async function exchangeTokenHash(
+  tokenHash: string,
+): Promise<{ accessToken: string; expiresAt: number; role: Role }> {
   const { supabaseUrl, supabaseAnonKey } = supabaseEnv();
   const client = createClient(supabaseUrl, supabaseAnonKey, {
     auth: {
@@ -109,15 +109,16 @@ export async function signInForSession(
       detectSessionInUrl: false,
     },
   });
-  const { data, error } = await client.auth.signInWithPassword({
-    email,
-    password,
+  const { data, error } = await client.auth.verifyOtp({
+    token_hash: tokenHash,
+    type: "magiclink",
   });
-  if (error) return { error };
+  if (error) throw error;
+  if (!data.session) throw new Error("No session returned for login token");
   return {
     accessToken: data.session.access_token,
     expiresAt: Date.now() + data.session.expires_in * 1000,
-    role: roleOf(data.user.app_metadata),
+    role: roleOf(data.session.user.app_metadata),
   };
 }
 

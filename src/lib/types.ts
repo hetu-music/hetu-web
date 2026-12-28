@@ -433,3 +433,9 @@ export type UserUpdatePayload = {
   role?: "user" | "bot" | "admin";
   can_stream?: boolean;
 };
+
+/** 一个 bot 账号的接口密钥的状态，不含密钥本身（docs/BOT.md） */
+export interface BotKeyStatus {
+  created_at: string;
+  last_used_at: string | null;
+}

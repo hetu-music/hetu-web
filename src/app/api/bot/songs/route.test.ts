@@ -1,13 +1,33 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { makePng } from "@/test/png";
 
 vi.mock("@/lib/db/supabase-auth", () => ({
-  signInForSession: vi.fn(async () => ({
+  exchangeTokenHash: vi.fn(async () => ({
     accessToken: "jwt",
     role: "bot",
     expiresAt: Date.now() + 3_600_000,
   })),
+}));
+vi.mock("@/lib/db/supabase-server", () => ({
+  TABLES: {},
+  getServiceClient: () => ({
+    auth: {
+      admin: {
+        getUserById: async () => ({
+          data: { user: { email: "bot@example.com" } },
+          error: null,
+        }),
+        generateLink: async () => ({
+          data: { properties: { hashed_token: "hash" } },
+          error: null,
+        }),
+      },
+    },
+  }),
+}));
+vi.mock("@/lib/server/service-bot-keys", () => ({
+  findBotByKey: vi.fn(async (key: string) => (key === KEY ? "bot-1" : null)),
 }));
 vi.mock("@/lib/server/service-bot", () => ({
   addScore: vi.fn(),
@@ -17,7 +37,7 @@ vi.mock("@/lib/server/service-bot", () => ({
 import { addScore, listSongsMissingScore } from "@/lib/server/service-bot";
 import { GET, POST } from "./route";
 
-const KEY = "k".repeat(64);
+const KEY = vi.hoisted(() => "k".repeat(64));
 const URL = "http://localhost/api/bot/songs";
 const auth = { authorization: `Bearer ${KEY}` };
 
@@ -52,11 +72,7 @@ async function post(
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.stubEnv("BOT_API_KEY", KEY);
-  vi.stubEnv("BOT_EMAIL", "bot@example.com");
-  vi.stubEnv("BOT_PASSWORD", "secret-password");
 });
-afterEach(() => vi.unstubAllEnvs());
 
 describe("GET /api/bot/songs", () => {
   it("lists songs without a score", async () => {

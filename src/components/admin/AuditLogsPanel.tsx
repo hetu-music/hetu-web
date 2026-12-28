@@ -134,6 +134,8 @@ function getEntityIdentity(
         : data.song_id
           ? `曲目 ID：${data.song_id}`
           : null;
+    case "bot_keys":
+      return `机器人密钥（用户 ${data.user_id}）`;
     case "song_links":
       return `链接 (曲目 ID: ${data.song_id}, ${data.platform})`;
     case "song_emotions":

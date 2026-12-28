@@ -98,6 +98,9 @@ export const TABLES = {
   // 审计日志
   AUDIT_LOGS: "audit_logs",
 
+  // bot 接口的密钥（只存哈希），只有 service role 能读
+  BOT_KEYS: "bot_keys",
+
   // 用户请求/反馈表
   USER_REQUESTS: "user_requests",
 } as const;

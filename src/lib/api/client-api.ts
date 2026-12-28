@@ -13,6 +13,7 @@ import type {
   UserRecord,
   UserRequest,
   UserUpdatePayload,
+  BotKeyStatus,
 } from "@/lib/types";
 import type { ReviewCandidate, ReviewResult } from "@/lib/imagery/review";
 import type {
@@ -391,6 +392,32 @@ export function apiUpdateUser(payload: UserUpdatePayload) {
     method: "PUT",
     body: payload,
     fallback: "更新用户失败",
+    serverMessage: true,
+  });
+}
+
+export function apiGetBotKeyStatus(userId: string) {
+  return apiRequest<{ status: BotKeyStatus | null }>(
+    `/api/admin/bot-keys?user_id=${userId}`,
+    { fallback: "获取密钥状态失败" },
+  );
+}
+
+/** 生成或更换密钥；明文只在这次响应里有 */
+export function apiIssueBotKey(userId: string) {
+  return apiRequest<{ key: string }>("/api/admin/bot-keys", {
+    method: "POST",
+    body: { user_id: userId },
+    fallback: "生成密钥失败",
+    serverMessage: true,
+  });
+}
+
+export function apiRevokeBotKey(userId: string) {
+  return apiRequest<Untyped>("/api/admin/bot-keys", {
+    method: "DELETE",
+    body: { user_id: userId },
+    fallback: "吊销密钥失败",
     serverMessage: true,
   });
 }

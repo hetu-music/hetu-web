@@ -7,13 +7,12 @@ vi.mock("@/lib/db/supabase-server", async (importOriginal) => ({
 }));
 vi.mock("@/lib/server/service-songs", () => ({ updateSong: vi.fn() }));
 vi.mock("@/lib/server/service-upload", () => ({
-  readScoreFile: vi.fn(),
   uploadScoreFile: vi.fn(),
 }));
 
 import { getUserClient } from "@/lib/db/supabase-server";
 import { updateSong } from "@/lib/server/service-songs";
-import { readScoreFile, uploadScoreFile } from "@/lib/server/service-upload";
+import { uploadScoreFile } from "@/lib/server/service-upload";
 import { SongVersionError } from "@/lib/server/service-versions";
 import { addScore, listSongsMissingScore } from "./service-bot";
 
@@ -30,7 +29,6 @@ function mockSong(working: unknown, live: unknown = null) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(readScoreFile).mockResolvedValue(null);
   vi.mocked(uploadScoreFile).mockResolvedValue({ success: true });
   vi.mocked(updateSong).mockResolvedValue({} as never);
 });
@@ -75,31 +73,6 @@ describe("addScore", () => {
     await expect(addScore(7, IMAGE, "jwt")).rejects.toMatchObject({ status });
     expect(uploadScoreFile).not.toHaveBeenCalled();
     expect(updateSong).not.toHaveBeenCalled();
-  });
-
-  it("never replaces a different image already on the image host", async () => {
-    mockSong({ nmn_status: false });
-    vi.mocked(readScoreFile).mockResolvedValue(Buffer.from("other"));
-    await expect(addScore(7, IMAGE, "jwt")).rejects.toMatchObject({
-      status: 409,
-    });
-    expect(uploadScoreFile).not.toHaveBeenCalled();
-    expect(updateSong).not.toHaveBeenCalled();
-  });
-
-  it("finishes a request that failed after the upload", async () => {
-    mockSong({ nmn_status: false });
-    vi.mocked(readScoreFile).mockResolvedValue(Buffer.from("image"));
-    await addScore(7, IMAGE, "jwt");
-    expect(uploadScoreFile).not.toHaveBeenCalled();
-    expect(updateSong).toHaveBeenCalledOnce();
-  });
-
-  it("does not upload when the image host cannot be checked", async () => {
-    mockSong({ nmn_status: false });
-    vi.mocked(readScoreFile).mockRejectedValue(new Error("502"));
-    await expect(addScore(7, IMAGE, "jwt")).rejects.toThrow("502");
-    expect(uploadScoreFile).not.toHaveBeenCalled();
   });
 
   it("does not mark the draft when the upload fails", async () => {

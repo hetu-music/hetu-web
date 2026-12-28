@@ -17,18 +17,27 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 
 const TABLE = "song_audio_analysis";
-const FIELDS = ["bpm", "key_do", "key_mode"] as const;
+const RANGE = [
+  "vocal_low_midi",
+  "vocal_median_midi",
+  "vocal_high_midi",
+  "vocal_low_at",
+  "vocal_high_at",
+] as const;
+const FIELDS = ["bpm", "key_do", "key_mode", ...RANGE] as const;
 
 type Values = {
   bpm: number | null;
   key_do: string | null;
   key_mode: "major" | "minor" | null;
-};
-type Result = Values & {
-  song_id: number;
-  title: string;
-  energy_curve: number[];
-};
+} & Record<(typeof RANGE)[number], number | null>;
+// Range is missing from the results for duets and songs without vocals
+type Result = Omit<Values, (typeof RANGE)[number]> &
+  Partial<Values> & {
+    song_id: number;
+    title: string;
+    energy_curve: number[];
+  };
 
 const { values: args, positionals } = parseArgs({
   allowPositionals: true,
@@ -64,12 +73,11 @@ async function main() {
     bpm: s.bpm,
     key_do: s.key_do,
     key_mode: s.key_mode,
-    // Range is not accurate enough yet (docs/AUDIO.md, section 6), so always store null
-    vocal_low_midi: null,
-    vocal_median_midi: null,
-    vocal_high_midi: null,
-    vocal_low_at: null,
-    vocal_high_at: null,
+    vocal_low_midi: s.vocal_low_midi ?? null,
+    vocal_median_midi: s.vocal_median_midi ?? null,
+    vocal_high_midi: s.vocal_high_midi ?? null,
+    vocal_low_at: s.vocal_low_at ?? null,
+    vocal_high_at: s.vocal_high_at ?? null,
     energy_curve: s.energy_curve,
     analyzer_version: data.analyzer_version,
     analyzed_at: data.analyzed_at,
@@ -77,9 +85,16 @@ async function main() {
 
   const { data: existing, error } = await supabase
     .from(TABLE)
-    .select("song_id,bpm,key_do,key_mode,energy_curve,analyzer_version");
+    .select(`song_id,energy_curve,analyzer_version,${FIELDS.join(",")}`)
+    .overrideTypes<
+      (Values &
+        Pick<Result, "song_id" | "energy_curve"> & {
+          analyzer_version: string;
+        })[],
+      { merge: false }
+    >();
   if (error) throw error;
-  const before = new Map(existing.map((r) => [r.song_id as number, r]));
+  const before = new Map(existing.map((r) => [r.song_id, r]));
 
   const added = rows.filter((r) => !before.has(r.song_id));
   // Skip rows whose values did not change, so analyzed_at stays as it was
@@ -94,15 +109,15 @@ async function main() {
   });
 
   const show = (v: Values) =>
-    `${v.bpm ?? "-"} BPM, 1=${v.key_do ?? "-"}, ${v.key_mode ?? "-"}`;
+    `${v.bpm ?? "-"} BPM, 1=${v.key_do ?? "-"}, ${v.key_mode ?? "-"}, range ${v.vocal_low_midi ?? "-"}..${v.vocal_high_midi ?? "-"}`;
   console.log(
     `${rows.length} songs: ${added.length} new, ${changed.length} changed, ${rows.length - added.length - changed.length} unchanged`,
   );
   for (const r of added)
     console.log(`  + #${r.song_id} ${titles.get(r.song_id)}: ${show(r)}`);
   for (const r of changed) {
-    const old = before.get(r.song_id) as unknown as Values;
-    const same = FIELDS.every((f) => old[f] === r[f]);
+    const old = before.get(r.song_id);
+    const same = !old || FIELDS.every((f) => old[f] === r[f]);
     console.log(
       `  ~ #${r.song_id} ${titles.get(r.song_id)}: ${same ? "only energy curve or version changed" : `${show(old)} → ${show(r)}`}`,
     );

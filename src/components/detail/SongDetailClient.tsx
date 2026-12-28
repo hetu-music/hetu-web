@@ -2,6 +2,7 @@
 
 import { CommentsProvider } from "@/components/detail/comments/CommentsContext";
 import CommentSheet from "@/components/detail/comments/CommentSheet";
+import AcousticsSection from "@/components/detail/AcousticsSection";
 import CommentsSection from "@/components/detail/comments/CommentsSection";
 import { SupplementsSection } from "@/components/detail/Collations";
 import CreatorNotes from "@/components/detail/CreatorNotes";
@@ -55,6 +56,7 @@ const SongDetailClient: React.FC<SongDetailClientProps> = ({
   imagery,
   excerpt,
   collations,
+  acoustics,
 }) => {
   const t = useTranslations("song");
   const tNav = useTranslations("common.nav");
@@ -175,6 +177,8 @@ const SongDetailClient: React.FC<SongDetailClientProps> = ({
     if (supplements.length > 0)
       items.push({ id: "supplements", label: t("folio.sections.supplements") });
     items.push({ id: "lyrics", label: t("folio.sections.text") });
+    if (acoustics)
+      items.push({ id: "acoustics", label: t("folio.sections.acoustics") });
     if (song.nmn_status)
       items.push({ id: "score", label: t("sections.score") });
     items.push({ id: "comments", label: t("folio.sections.comments") });
@@ -182,7 +186,14 @@ const SongDetailClient: React.FC<SongDetailClientProps> = ({
     if (imagery.related.length > 0)
       items.push({ id: "related", label: t("folio.sections.related") });
     return items;
-  }, [song.nmn_status, imagery.related.length, notes, supplements.length, t]);
+  }, [
+    acoustics,
+    song.nmn_status,
+    imagery.related.length,
+    notes,
+    supplements.length,
+    t,
+  ]);
 
   const topBarActions = useMemo<TopBarAction[]>(
     () => [
@@ -284,6 +295,15 @@ const SongDetailClient: React.FC<SongDetailClientProps> = ({
             onSelectImagery={selectImagery}
             collationByLine={collationByLine}
           />
+
+          {acoustics && (
+            <AcousticsSection
+              songId={song.id}
+              duration={song.length ?? null}
+              acoustics={acoustics}
+              lines={folio.lines}
+            />
+          )}
 
           {song.nmn_status && (
             <ScoreSection

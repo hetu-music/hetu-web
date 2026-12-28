@@ -5,6 +5,7 @@ import SongDetailClient from "@/components/detail/SongDetailClient";
 import { getSongById } from "@/lib/server/service-songs";
 import { getSongImagery } from "@/lib/server/service-song-imagery";
 import { getSongCollations } from "@/lib/server/service-collations";
+import { getSongAcoustics } from "@/lib/server/service-acoustics";
 import { TABLES } from "@/lib/db/supabase-server";
 import { songExcerpt } from "@/lib/utils/utils-excerpt";
 import { getCoverFilename } from "@/lib/utils/utils-song";
@@ -84,11 +85,13 @@ export default async function SongDetailPage({
   let song;
   let imagery;
   let collations;
+  let acoustics;
   try {
-    [song, imagery, collations] = await Promise.all([
+    [song, imagery, collations, acoustics] = await Promise.all([
       getSongById(songId, TABLES.PUBLISHED_SONGS, undefined, locale),
       getSongImagery(songId, locale),
       getSongCollations(songId, locale),
+      getSongAcoustics(songId),
     ]);
   } catch (error) {
     console.error("Error in SongDetailPage:", error);
@@ -112,6 +115,7 @@ export default async function SongDetailPage({
       imagery={imagery}
       excerpt={excerpt}
       collations={collations}
+      acoustics={acoustics}
     />
   );
 }

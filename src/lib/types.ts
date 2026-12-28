@@ -80,6 +80,28 @@ export interface SongDetailClientProps {
   /** 卷首竖排摘句，按空格分列；在服务端挑好，见 pickExcerpt */
   excerpt: string | null;
   collations: SongCollation[];
+  /** Null when the song has not been measured */
+  acoustics: SongAcoustics | null;
+}
+
+/** The key a song is in from a given second on, until the next change */
+export interface SongKey {
+  at: number;
+  /** Tonic as stored: C, Db, F#… Shown through keyName */
+  tonic: string;
+  /** Null when either reading works, e.g. a key heard only in an interlude */
+  mode: "major" | "minor" | null;
+}
+
+/** Measurements taken from the recording (see docs/AUDIO.md) */
+export interface SongAcoustics {
+  bpm: number | null;
+  /** The opening key first, then one entry per change; empty when unknown */
+  keys: SongKey[];
+  /** Null for duets and choruses, where the singers cannot be told apart */
+  range: Record<"low" | "high", { midi: number; at: number | null }> | null;
+  /** Loudness over the whole song in equal steps, 0-100 */
+  energy: number[];
 }
 
 // 歌曲详情页的意象视图

@@ -80,6 +80,7 @@
     "sections": {
       "cover": "卷首",
       "text": "歌词",
+      "acoustics": "声律",
       "colophon": "版记",
       "related": "同有此意",
       "notes": "创作手记",
@@ -127,6 +128,30 @@
         "note": "附记"
       },
       "compiler": "{name} 辑"
+    },
+    "acoustics": {
+      "tempo": "速度",
+      "bpm": "每分钟 {bpm} 拍",
+      "key": "调",
+      "major": "{tonic} 大调",
+      "minor": "{tonic} 小调",
+      "changes": "中途转调 {count} 次",
+      "range": "音域",
+      "rangeValue": "{low} 至 {high}",
+      "span": {
+        "exact": "正好{n, plural, =1 {一} =2 {两} =3 {三} other {#}}个八度",
+        "over": "{n, plural, =1 {一} =2 {两} =3 {三} other {#}}个多八度",
+        "half": "约{n, plural, =1 {一} =2 {两} =3 {三} other {#}}个半八度",
+        "under": "将近{n, plural, =1 {一} =2 {两} =3 {三} other {#}}个八度"
+      },
+      "energy": "曲势",
+      "energyHint": "线越高，声音越响",
+      "high": "最高音",
+      "low": "最低音",
+      "highest": "全曲最高音",
+      "lowest": "全曲最低音",
+      "goLine": "看这一句",
+      "source": "据录音测得，仅供参考。"
     },
     "comments": {
       "intro": "批注写在字句旁；这里是对整首歌的评点。",

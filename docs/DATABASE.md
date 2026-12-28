@@ -22,7 +22,7 @@
           │                      └─ song_vocal_traits 唱法
           ├─ song_links    各平台链接
           ├─ song_audio    音频
-          ├─ song_audio_analysis  声律测量（速度、调、音域）
+          ├─ song_audio_analysis  声律测量（速度、调、音域）── song_key_changes 中途转调
           └─ 读者数据       comments · collections · user_requests · stream_grants
 
 意象体系   imagery_categories（类别）─ motifs（母题）─ imagery_motifs ─ imagery（词）
@@ -129,6 +129,7 @@ song_audio
 | `published_song_emotions` | 线上版本的基调，带 `song_id` | 公开端（意象索引、寻曲） |
 | `published_song_places` | 线上版本的地点对应，带 `song_id` | 公开端 |
 | `published_song_audio_analysis` | 在线的歌的声律测量 | 公开端 |
+| `published_song_key_changes` | 在线的歌的中途转调 | 公开端 |
 | `published_song_instruments` | 线上版本的配器，带 `song_id`、乐器名与类别 | 公开端 |
 | `published_song_vocal_traits` | 线上版本的唱法，带 `song_id` | 公开端 |
 | `working_songs` | 每首歌的工作版本（有草稿用草稿，否则用最新冻结版本）+ `version_id`、`is_live`、`has_draft`、`ever_published` | 后台、agent |
@@ -224,7 +225,7 @@ imagery_motifs                            -- 词 → 可取的母题（primary /
 - 后台与 agent：用本人的 JWT，经 RLS；生命周期函数是 `SECURITY DEFINER`，函数里按 JWT 的角色检查。
 - 普通用户的写入：经服务端接口，用 service role（限流、校验都在接口里，直连 PostgREST 写不进去）。本人的读用自己的会话，经 RLS。
 
-**审计。** `record_audit_log` 触发器挂在：草稿的保存、三张编校表、`song_places`、`places`、`song_instruments`、`song_vocal_traits`、`instruments`、`song_links`、意象体系四张表、`emotions`、`credit_aliases`。`ensure_draft` 的整份复制不记（函数里设会话标记 `hetu.copying`，触发器跳过）；删歌、放弃草稿连带删掉的行也不记。生命周期操作由函数各记一条（`table_name = songs`）。`bot_keys` 由生成、吊销的函数记，日志里不带哈希。读者数据不审计；`song_audio_analysis` 由脚本反复覆盖，也不审计。日志保留 90 天。
+**审计。** `record_audit_log` 触发器挂在：草稿的保存、三张编校表、`song_places`、`places`、`song_instruments`、`song_vocal_traits`、`instruments`、`song_links`、意象体系四张表、`emotions`、`credit_aliases`。`ensure_draft` 的整份复制不记（函数里设会话标记 `hetu.copying`，触发器跳过）；删歌、放弃草稿连带删掉的行也不记。生命周期操作由函数各记一条（`table_name = songs`）。`bot_keys` 由生成、吊销的函数记，日志里不带哈希。读者数据不审计；`song_audio_analysis` 由脚本反复覆盖，也不审计，`song_key_changes` 同它。日志保留 90 天。
 
 **缓存清单**（存了派生数据的地方）：
 

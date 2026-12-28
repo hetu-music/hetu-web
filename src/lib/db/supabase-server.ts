@@ -79,6 +79,8 @@ export const TABLES = {
   // 声律勘鉴（见 AUDIO.md）
   SONG_AUDIO_ANALYSIS: "song_audio_analysis", // 机器测量（速度、调、音域），挂在歌上，不随发布
   PUBLISHED_SONG_AUDIO_ANALYSIS: "published_song_audio_analysis", // 视图：在线的歌的测量
+  SONG_KEY_CHANGES: "song_key_changes", // key changes after the opening key, one row each
+  PUBLISHED_SONG_KEY_CHANGES: "published_song_key_changes", // view: key changes of live songs
   INSTRUMENTS: "instruments", // 乐器词表，不分版本
   SONG_INSTRUMENTS: "song_instruments", // 配器标注，挂在版本上
   PUBLISHED_SONG_INSTRUMENTS: "published_song_instruments", // 视图：线上版本的配器，带 song_id、乐器名

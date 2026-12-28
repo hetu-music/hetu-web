@@ -110,29 +110,51 @@ py -3.13 -m venv $HOME\.venvs\hetu-audio
 pip install -r scripts/audio/requirements.txt
 ```
 
+再下载两个模型到 `samples/.models/`（不进仓库，共约 660 MB）：
+
+| 模型 | 用途 | 来源与授权 |
+|---|---|---|
+| BS-RoFormer HyperACE v2 | 分离人声 | Hugging Face `pcunwa/BS-Roformer-HyperACE`，作者没写授权，所以模型代码也不收进仓库 |
+| GAME 1.0 large | 把人声听成一个个音 | GitHub `openvpi/GAME`，代码 MIT；第三方项目注明权重限非商业使用 |
+
+```powershell
+$m = "samples/.models"
+New-Item -ItemType Directory -Force "$m/hyperace/models/bs_roformer"
+$h = "https://huggingface.co/pcunwa/BS-Roformer-HyperACE/resolve/5a4c1e4f62c6085fd794e614869d56d28082c8cb/v2_voc"
+curl.exe -L "$h/bs_roformer_voc_hyperacev2.ckpt" -o "$m/hyperace/voc.ckpt"
+curl.exe -L "$h/bs_roformer.py" -o "$m/hyperace/bs_roformer.py"
+curl.exe -L "$h/config.yaml" -o "$m/hyperace/config.yaml"
+curl.exe -L "https://raw.githubusercontent.com/ZFTurbo/Music-Source-Separation-Training/9c14e0b195cdea118413c89ee6d6a40253a870f9/models/bs_roformer/attend.py" -o "$m/hyperace/models/bs_roformer/attend.py"
+git clone https://github.com/openvpi/GAME "$m/GAME"
+git -C "$m/GAME" checkout 69ba01ded0ddda5495e51ba373685f1be1a67ea2
+curl.exe -L "https://github.com/openvpi/GAME/releases/download/v1.0.0/GAME-1.0-large.zip" -o "$m/game.zip"
+Expand-Archive "$m/game.zip" $m
+Remove-Item "$m/game.zip"
+```
+
 音频放在 `samples/`（不进仓库），然后依次跑：
 
 | 步骤 | 命令 | 做什么 |
 |---|---|---|
 | 1 | `pnpm audio:songs` | 把线上的歌与音频文件配对，配不准的列出来，不猜 |
-| 2 | `python scripts/audio/extract.py` | 分离人声与伴奏，取特征。RTX 3070 上每首二十几秒，中断后重跑会接着做 |
+| 2 | `python scripts/audio/extract.py` | 分离人声与伴奏，听出人声的每个音，取特征。RTX 3070 上每首约 1 分钟，中断后重跑会接着做 |
 | 3 | `python scripts/audio/measure.py` | 由特征算出结果，几秒钟 |
 | 4 | `pnpm audio:write` | 预览要改哪些行，确认后加 `--apply` 写库。默认只写新歌，`--ids 363,338` 只写这几首并覆盖已有的 |
 
 中间结果都在 `samples/.analysis/`。改了计算方法只需重跑 3、4；会影响结果的改动要把 `measure.py` 的 `VERSION` 加一，并重新核对准确率。
 
-### 准确率（版本 1，2026-12-28）
+### 准确率（版本 2，2026-12-29）
 
 与简谱核对 41 首，都是 2022 年以后的歌，更早的还没测：
 
 | 项目 | 结果 |
 |---|---|
-| 速度 | 39 首一致，2 首差一倍，已更正 |
+| 速度 | 39 首一致；2 首错，1 首差一倍，1 首是 6/8 拍，数错了拍子 |
 | 调 | 不转调的 37 首全对；转调的 4 首，2 首测出最长的一段，2 首没把握而留空 |
-| 大小调 | 36 首对，1 首错，2 首没测出，都已更正；另 2 首随调留空 |
-| 音域 | 抽查 19 首，14 首一致，5 首差 2～5 个半音，**不够准，`write.ts` 一律写空** |
+| 大小调 | 37 首对，1 首错，1 首没测出；另 2 首随调留空 |
+| 音域 | 抽查 19 首，16 首一致，**还不够准，`write.ts` 一律写空** |
 
-音域不准，主要是笛子等乐器漏进了分离出来的人声。
+库里这 41 首已按谱更正。版本 1 用的是 Demucs 与 CREPE，音域只有 14 首一致，大小调少对 1 首。
 
 ## 七、读取
 

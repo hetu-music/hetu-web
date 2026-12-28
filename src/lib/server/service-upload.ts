@@ -274,6 +274,27 @@ export async function uploadScoreFile(
   }
 }
 
+/**
+ * The score image currently stored for a song, or null when there is none.
+ * Throws on anything but 200 / 404, so callers never mistake an outage for "no image".
+ */
+export async function readScoreFile(
+  songId: number,
+  config: UploadConfig = scoreUploadConfig,
+): Promise<Buffer | null> {
+  // The random query skips CDN copies, including a cached 404
+  const response = await fetchWithTimeout(
+    `${config.baseUrl}/${songId}.png?check=${crypto.randomUUID()}`,
+    { cache: "no-store" },
+    UPLOAD_TIMEOUT_MS,
+  );
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    throw new Error(`Reading score ${songId} failed: ${response.status}`);
+  }
+  return Buffer.from(await response.arrayBuffer());
+}
+
 export function validateFile(
   file: File,
   config: UploadConfig = coverUploadConfig,

@@ -4,6 +4,7 @@ import {
   validateFile,
   uploadCoverFile,
   uploadScoreFile,
+  readScoreFile,
 } from "./service-upload";
 
 // Magic number 字节序列，取自各格式规范
@@ -235,5 +236,30 @@ describe("uploadScoreFile / uploadCoverFile（文件名清洗 + 上传）", () =
 
     const [url] = vi.mocked(fetch).mock.calls[0];
     expect(url).toBe("https://cover.hetu-music.com/nmn/unnamed_file.png");
+  });
+});
+
+describe("readScoreFile", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("returns the stored image, bypassing CDN copies", async () => {
+    const fetchMock = vi.fn(async () => new Response("image"));
+    vi.stubGlobal("fetch", fetchMock);
+    expect((await readScoreFile(7))?.toString()).toBe("image");
+    const [url] = fetchMock.mock.calls[0] as unknown as [string];
+    expect(url).toMatch(/\/nmn\/7\.png\?check=.+/);
+  });
+
+  it("returns null only for 404, throws on other failures", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("", { status: 404 })),
+    );
+    expect(await readScoreFile(7)).toBeNull();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("", { status: 502 })),
+    );
+    await expect(readScoreFile(7)).rejects.toThrow("502");
   });
 });

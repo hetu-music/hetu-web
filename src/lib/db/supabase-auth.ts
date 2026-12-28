@@ -2,6 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { createClient, type AuthError } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import type { NextRequest, NextResponse } from "next/server";
+import { roleOf, type Role } from "@/lib/auth/roles";
 
 /**
  * 📝 Supabase 客户端文件说明：
@@ -88,6 +89,36 @@ export async function verifyPassword(
   // 注销失败不影响核对结果：这次会话的 refresh token 没人拿得到，到期自然作废
   await client.auth.signOut({ scope: "local" }).catch(() => undefined);
   return null;
+}
+
+/**
+ * Signs in on a throwaway in-memory client and returns the JWT, without touching the
+ * request's cookies. For server-held accounts (the bot, see bot-auth).
+ */
+export async function signInForSession(
+  email: string,
+  password: string,
+): Promise<
+  { accessToken: string; expiresAt: number; role: Role } | { error: AuthError }
+> {
+  const { supabaseUrl, supabaseAnonKey } = supabaseEnv();
+  const client = createClient(supabaseUrl, supabaseAnonKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+  const { data, error } = await client.auth.signInWithPassword({
+    email,
+    password,
+  });
+  if (error) return { error };
+  return {
+    accessToken: data.session.access_token,
+    expiresAt: Date.now() + data.session.expires_in * 1000,
+    role: roleOf(data.user.app_metadata),
+  };
 }
 
 /**

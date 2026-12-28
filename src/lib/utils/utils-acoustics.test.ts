@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { FolioLine } from "@/lib/utils/utils-folio";
 import {
   clock,
-  energyPath,
   keyAt,
   keyName,
+  layoutScroll,
   lineIndexAt,
   modeTonic,
   noteName,
@@ -82,11 +82,37 @@ describe("keyAt", () => {
   });
 });
 
-describe("energyPath", () => {
-  it("spans the full width, with louder higher up", () => {
-    expect(energyPath([0, 0, 100, 100])).toBe(
-      "M0.0 100.0L333.3 75.0L666.7 25.0L1000.0 0.0",
+describe("layoutScroll", () => {
+  const energy = [0, 0, 0, 50, 50, 100, 100, 100, 100, 100];
+  const none = { high: -1, low: -1 };
+
+  it("keeps columns in order, apart, and inside the scroll", () => {
+    // Everything crowded into the last seconds
+    const lines = Array.from({ length: 80 }, (_, i) => line(90 + i * 0.1));
+    const { width, columns } = layoutScroll(lines, energy, 100, none);
+    expect(columns).toHaveLength(80);
+    expect(columns[0].x).toBeGreaterThan(0);
+    expect(columns[79].x).toBeLessThan(width);
+    for (let i = 1; i < 80; i++)
+      expect(columns[i].x - columns[i - 1].x).toBeGreaterThanOrEqual(15.99);
+  });
+  it("places a lone line by its time and hangs louder ones higher", () => {
+    const { width, columns } = layoutScroll(
+      [line(0), line(50), line(95)],
+      energy,
+      100,
+      { high: 2, low: 0 },
     );
-    expect(energyPath([50])).toBe("");
+    expect(columns[1].x).toBeCloseTo(width / 2 + 8);
+    expect(columns[2].y).toBeLessThan(columns[0].y);
+    expect(columns.map((c) => c.mark)).toEqual(["low", null, "high"]);
+  });
+  it("grows to fit a long line", () => {
+    const long = { ...line(50), text: "字".repeat(30) };
+    const { height, columns } = layoutScroll([long], energy, 100, none);
+    expect(height).toBeGreaterThan(columns[0].y + 30 * 13);
+  });
+  it("skips lines without a time", () => {
+    expect(layoutScroll([line(null)], energy, 100, none).columns).toEqual([]);
   });
 });

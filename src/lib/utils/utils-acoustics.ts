@@ -74,25 +74,143 @@ export function keyAt(keys: readonly SongKey[], seconds: number) {
   return keys.findLast((k) => k.at <= seconds) ?? null;
 }
 
-/**
- * SVG path of the energy curve in a 1000 × 100 box, lightly smoothed: raw values jump with every
- * drum hit and hide the shape of the song.
- */
-export function energyPath(values: readonly number[]): string {
-  if (values.length < 2) return "";
-  const dx = 1000 / (values.length - 1);
-  return smooth(values)
-    .map(
-      (v, i) =>
-        `${i ? "L" : "M"}${(i * dx).toFixed(1)} ${(100 - v).toFixed(1)}`,
-    )
-    .join("");
+/** Width of the scroll at its smallest; long lyrics make it wider rather than tighter */
+const SCROLL_WIDTH = 1104;
+/** Room one line takes sideways, in px: ordinary lines, and the two set larger */
+const COLUMN = 16;
+const COLUMN_LARGE = 44;
+/** Curve height in px, and how far loud and quiet are apart */
+const CURVE_TOP = 8;
+const CURVE_RISE = 150;
+/** Space between the curve and the first character */
+const HANG = 12;
+/** Height one character takes, letter spacing included, by font size */
+const ADVANCE = 1.15;
+/** Room under the two marked lines for the name of the note */
+const NOTE_ROOM = 84;
+
+export interface ScrollColumn {
+  /** Index into the lyric lines */
+  line: number;
+  /** Centre of the column, px from the start of the song */
+  x: number;
+  /** Top of the text, clear of the curve across the whole column */
+  y: number;
+  /** Font size, px */
+  size: number;
+  /** 0 quiet, 1 loud, within this song */
+  force: number;
+  mark: "high" | "low" | null;
 }
 
-function smooth(values: readonly number[]): number[] {
-  return values.map((v, i) => {
-    const prev = values[i - 1] ?? v;
-    const next = values[i + 1] ?? v;
-    return (prev + 2 * v + next) / 4;
+export interface LyricScroll {
+  width: number;
+  /** Fits the longest column */
+  height: number;
+  /** SVG path of the curve, in px */
+  path: string;
+  columns: ScrollColumn[];
+}
+
+/**
+ * Sets the whole lyric along the energy curve: one column per line, placed by time and hung from
+ * the curve. Neighbours that would touch are pushed apart, so x is close to, not exactly, the time.
+ * Distances run from the start of the song; the component draws them right to left.
+ */
+export function layoutScroll(
+  lines: readonly FolioLine[],
+  energy: readonly number[],
+  duration: number,
+  marks: { high: number; low: number },
+): LyricScroll {
+  const sung = lines.flatMap((l, line) =>
+    l.time !== null && l.time < duration ? [{ line, time: l.time }] : [],
+  );
+  const markOf = (line: number) =>
+    line === marks.high ? "high" : line === marks.low ? "low" : null;
+  const sizes = sung.map((s) => (markOf(s.line) ? COLUMN_LARGE : COLUMN));
+  const width = Math.max(
+    SCROLL_WIDTH,
+    Math.ceil(sizes.reduce((a, b) => a + b, 0) * 1.08),
+  );
+
+  const xs = sung.map((s, i) => (s.time / duration) * width + sizes[i] / 2);
+  const gap = (i: number) => (sizes[i - 1] + sizes[i]) / 2;
+  for (let i = 1; i < xs.length; i++)
+    xs[i] = Math.max(xs[i], xs[i - 1] + gap(i));
+  // Pushing may run past the end; walk back from there
+  let limit = width;
+  for (let i = xs.length - 1; i >= 0; i--) {
+    limit -= i === xs.length - 1 ? sizes[i] / 2 : gap(i + 1);
+    xs[i] = Math.min(xs[i], limit);
+    limit = xs[i];
+  }
+
+  const curve = forceCurve(energy);
+  const at = (x: number) => {
+    const p = Math.min(1, Math.max(0, x / width)) * (curve.length - 1);
+    const a = Math.floor(p);
+    const b = Math.min(curve.length - 1, a + 1);
+    return curve[a] + (curve[b] - curve[a]) * (p - a);
+  };
+  const top = (force: number) => CURVE_TOP + (1 - force) * CURVE_RISE;
+
+  const columns = sung.map(({ line }, i): ScrollColumn => {
+    const x = xs[i];
+    const mark = markOf(line);
+    // A long marked line at full size would run far below the rest
+    const size = !mark ? 13 : lines[line].text.length > 12 ? 18 : 24;
+    // On a slope the lower side of the column decides, or the curve would cut through the text
+    const lowest = Math.min(at(x - size / 2), at(x), at(x + size / 2));
+    return { line, x, y: top(lowest) + HANG, size, force: at(x), mark };
   });
+
+  return {
+    width,
+    height: Math.ceil(
+      Math.max(
+        CURVE_TOP + CURVE_RISE,
+        ...columns.map(
+          (c) =>
+            c.y +
+            lines[c.line].text.length * c.size * ADVANCE +
+            (c.mark ? NOTE_ROOM : 0),
+        ),
+      ),
+    ),
+    path: curve
+      .map(
+        (f, i) =>
+          `${i ? "L" : "M"}${((i / (curve.length - 1)) * width).toFixed(1)} ${top(f).toFixed(1)}`,
+      )
+      .join(""),
+    columns,
+  };
+}
+
+/**
+ * Energy as 0-1 within the song. Averaged over some seconds, since raw values jump with every drum
+ * hit; stretched between the quiet and loud ends, since most songs sit in a narrow band. The
+ * quietest tenth (fade-in, fade-out) shares the bottom, or the rest would be squeezed flat.
+ */
+function forceCurve(energy: readonly number[]): number[] {
+  const REACH = 4;
+  const smooth = energy.map((_, i) => {
+    let sum = 0;
+    let weight = 0;
+    for (let d = -REACH; d <= REACH; d++) {
+      const v = energy[i + d];
+      if (v === undefined) continue;
+      const w = REACH + 1 - Math.abs(d);
+      sum += v * w;
+      weight += w;
+    }
+    return sum / weight;
+  });
+  const sorted = [...smooth].sort((a, b) => a - b);
+  const low = sorted[Math.floor(sorted.length * 0.1)];
+  const high = sorted[sorted.length - 1];
+  return smooth.map((v) =>
+    high > low ? Math.min(1, Math.max(0, (v - low) / (high - low))) : 0.5,
+  );
 }

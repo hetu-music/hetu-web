@@ -17,14 +17,18 @@
 歌 songs ─┬─ 版本 song_versions ─┬─ song_imagery     意象标注
           │   （资料）            ├─ song_emotions    基调
           │                      ├─ song_collations  校记与补遗（+ 订者名单）
-          │                      └─ song_places      地点对应（→ places）
+          │                      ├─ song_places      地点对应（→ places）
+          │                      ├─ song_instruments 配器（→ instruments）
+          │                      └─ song_vocal_traits 唱法
           ├─ song_links    各平台链接
           ├─ song_audio    音频
+          ├─ song_audio_analysis  声律测量（速度、调、音域）
           └─ 读者数据       comments · collections · user_requests · stream_grants
 
 意象体系   imagery_categories（类别）─ motifs（母题）─ imagery_motifs ─ imagery（词）
 基调词表   emotions
 地点      places（河图志，见 PLACES.md）
+乐器      instruments（声律勘鉴，见 AUDIO.md）
 用户      users
 署名      credit_aliases
 独立内容   story_qjtx · quiz_results · audit_logs
@@ -34,8 +38,8 @@
 
 | | 挂在哪 | 随发布吗 |
 |---|---|---|
-| 资料（含封面、简谱的选项）、意象标注、基调、校记与补遗、地点对应 | 版本 `song_versions` | 随：在草稿上改，发布时一起上线 |
-| 链接、音频、读者数据 | 歌 `songs` | 不随：属于这首歌本身，保存即生效 |
+| 资料（含封面、简谱的选项）、意象标注、基调、校记与补遗、地点对应、配器、唱法 | 版本 `song_versions` | 随：在草稿上改，发布时一起上线 |
+| 链接、音频、声律测量、读者数据 | 歌 `songs` | 不随：属于这首歌本身，保存即生效 |
 
 新增挂在歌上的表，先判断属于哪一类。随发布的要做三件事：外键指 `song_versions`、加进 `ensure_draft` 的复制、补 `published_` 视图。
 
@@ -123,6 +127,10 @@ song_audio
 | `catalog` | `published_songs` 去掉 `dispute_note` 非空的 | 统计、推荐、寻曲、意象索引、登录画廊 |
 | `published_song_imagery` | 线上版本的意象标注，带 `song_id`、读时展开的 `part_motif_ids` | 公开端 |
 | `published_song_emotions` | 线上版本的基调，带 `song_id` | 公开端（意象索引、寻曲） |
+| `published_song_places` | 线上版本的地点对应，带 `song_id` | 公开端 |
+| `published_song_audio_analysis` | 在线的歌的声律测量 | 公开端 |
+| `published_song_instruments` | 线上版本的配器，带 `song_id`、乐器名与类别 | 公开端 |
+| `published_song_vocal_traits` | 线上版本的唱法，带 `song_id` | 公开端 |
 | `working_songs` | 每首歌的工作版本（有草稿用草稿，否则用最新冻结版本）+ `version_id`、`is_live`、`has_draft`、`ever_published` | 后台、agent |
 | `working_song_imagery` | 工作版本的意象标注，带 `song_id`、歌名、词名、母题名、`part_motif_ids` | 后台意象库的跨歌查询 |
 | `imagery_summary_all` | 全部词及标注条数，按工作版本统计 | 后台词典 |
@@ -216,7 +224,7 @@ imagery_motifs                            -- 词 → 可取的母题（primary /
 - 后台与 agent：用本人的 JWT，经 RLS；生命周期函数是 `SECURITY DEFINER`，函数里按 JWT 的角色检查。
 - 普通用户的写入：经服务端接口，用 service role（限流、校验都在接口里，直连 PostgREST 写不进去）。本人的读用自己的会话，经 RLS。
 
-**审计。** `record_audit_log` 触发器挂在：草稿的保存、三张编校表、`song_places`、`places`、`song_links`、意象体系四张表、`emotions`、`credit_aliases`。`ensure_draft` 的整份复制不记（函数里设会话标记 `hetu.copying`，触发器跳过）；删歌、放弃草稿连带删掉的行也不记。生命周期操作由函数各记一条（`table_name = songs`）。读者数据不审计。日志保留 90 天。
+**审计。** `record_audit_log` 触发器挂在：草稿的保存、三张编校表、`song_places`、`places`、`song_instruments`、`song_vocal_traits`、`instruments`、`song_links`、意象体系四张表、`emotions`、`credit_aliases`。`ensure_draft` 的整份复制不记（函数里设会话标记 `hetu.copying`，触发器跳过）；删歌、放弃草稿连带删掉的行也不记。生命周期操作由函数各记一条（`table_name = songs`）。读者数据不审计；`song_audio_analysis` 由脚本反复覆盖，也不审计。日志保留 90 天。
 
 **缓存清单**（存了派生数据的地方）：
 

@@ -1,6 +1,6 @@
 {
   "name": "hetu-web",
-  "version": "1.9.5",
+  "version": "1.9.6",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -28,14 +28,14 @@
     "navidrome:sync": "tsx --env-file=.env.local scripts/navidrome-sync.ts"
   },
   "dependencies": {
-    "@aws-sdk/client-cloudfront": "^3.1196.0",
+    "@aws-sdk/client-cloudfront": "^3.1197.0",
     "@base-ui/react": "^1.10.0",
     "@gsap/react": "^2.1.2",
-    "@hookform/resolvers": "^7.0.26",
+    "@hookform/resolvers": "^7.0.34",
     "@marsidev/react-turnstile": "^1.7.0",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.121.0",
-    "@tanstack/react-query": "^5.108.9",
+    "@tanstack/react-query": "^5.108.11",
     "@tanstack/react-virtual": "^3.15.4",
     "clsx": "^2.1.1",
     "framer-motion": "^15.0.3",

@@ -114,7 +114,6 @@ async function main() {
     );
     console.log(
       `      notes: ${Object.entries(s.notes)
-        .filter(([part]) => part !== "mix")
         .map(([part, n]) => `${part} ${n}`)
         .join(", ")}`,
     );

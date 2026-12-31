@@ -21,8 +21,8 @@ VERSION = "4"
 KEYS = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]  # must match the check on the table
 SCALE = np.array([1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1.0])  # scale degrees 1-7 within the 12 semitones
 LINE_SECONDS = 9  # a sung line is over by then, even without a next line
-STEMS = ["bass_like", "guitar_like", "piano_like", "other"]  # in the order of note_stems
-CURVE_MARGIN = 0.1  # seconds of pitch curve kept on either side of a sung note
+STEMS = ["bass_like", "guitar_like", "piano_like", "other"]
+CURVE_MARGIN = 0.1  # seconds of pitch curve kept on either side of a sung note; later is mostly reverb
 SAME_ONSET = 0.05  # seconds between the two passes for a note to count as confirmed
 MIN_MARGIN = 0.02  # leave the key blank below this gap between the top two; usually a modulation
 
@@ -125,6 +125,20 @@ def vocal_range(notes: np.ndarray, tonic: int) -> dict:
     }
 
 
+def fix_octaves(notes: np.ndarray, pitch: np.ndarray) -> np.ndarray:
+    """
+    GAME can hear a high passage an octave low, so raise notes that pYIN hears an octave higher.
+    Never the other way round: where pYIN is an octave lower, it is pYIN that is wrong.
+    """
+    out = notes.copy()
+    for i, (start, duration, midi, _) in enumerate(notes):
+        curve = pitch[int(np.ceil((start + 0.02) * 100)) : int((start + duration - 0.02) * 100)]
+        curve = curve[np.isfinite(curve)]
+        if len(curve) >= 4 and abs(np.median(curve) - midi - 12) < 1:
+            out[i, 2] += 12
+    return out
+
+
 def ints(x: np.ndarray) -> list[int]:
     return np.round(x).astype(int).tolist()
 
@@ -159,28 +173,23 @@ def confirmed(notes: np.ndarray, second: np.ndarray) -> np.ndarray:
     return out
 
 
-def parts(z, has_vocals: bool) -> list[dict]:
+def parts(z, sung: np.ndarray, has_vocals: bool) -> list[dict]:
     """Rows of song_audio_parts (see docs/AUDIO.md)"""
 
     def loudness(stem: str) -> list[int]:
         return ints(np.clip(z[f"loudness_{stem}"] * 10, -1200, 0))
 
     out = [{"part": "mix", "loudness": loudness("mix")}]
-    sung = z["notes"].astype(float)
     if has_vocals and len(sung):
         columns = note_columns(sung[:, 0], sung[:, 1], sung[:, 2] * 100, sung[:, 3])
         out.append({"part": "vocal", "loudness": loudness("vocals"), "pitch_curve": pitch_curve(z["pitch"], sung), **columns})
     notes, drums = z["accompaniment"].astype(float), z["drums"].astype(float)
-    sure = confirmed(notes, z["second_pass"].astype(float))
-    stem = z["note_stems"].argmax(1) if len(notes) else np.zeros(0, int)
-    for j, name in enumerate(STEMS):
-        own = stem == j
-        row = {"part": name, "loudness": loudness(name.removesuffix("_like"))}
-        if own.any():
-            n = notes[own]
-            row |= note_columns(n[:, 0], n[:, 1] - n[:, 0], n[:, 2] * 100, n[:, 3])
-            row["confirmed"] = sure[own].tolist()
-        out.append(row)
+    if len(notes):
+        columns = note_columns(notes[:, 0], notes[:, 1] - notes[:, 0], notes[:, 2] * 100, notes[:, 3])
+        sure = confirmed(notes, z["second_pass"].astype(float)).tolist()
+        out.append({"part": "accompaniment", "loudness": loudness("accompaniment"), "confirmed": sure, **columns})
+    # Which stem a note belongs to cannot be told reliably, so the stems only have loudness
+    out += [{"part": name, "loudness": loudness(name.removesuffix("_like"))} for name in STEMS]
     if len(drums):
         columns = note_columns(drums[:, 0], drums[:, 1] - drums[:, 0], drums[:, 2], drums[:, 3])
         out.append({"part": "drums", "loudness": loudness("drums"), **columns})
@@ -190,7 +199,8 @@ def parts(z, has_vocals: bool) -> list[dict]:
 def measure(args: tuple[dict, Path, Path]) -> dict:
     song, path, out = args
     z = np.load(path)
-    notes = z["notes"] - [0, 0, z["tuning"], 0]
+    raw = fix_octaves(z["notes"].astype(float), z["pitch"])
+    notes = raw - [0, 0, z["tuning"], 0]
     lines = sung_lines(song["lyrics"])
     # without lyrics it is most likely instrumental and the vocal stem holds only leakage, so ignore it
     sung = in_lines(notes, lines, lambda n: LINE_SECONDS)
@@ -211,9 +221,9 @@ def measure(args: tuple[dict, Path, Path]) -> dict:
     # duets and choruses: no telling who sings, so skip the range
     if song["solo"]:
         result |= vocal_range(in_lines(notes, lines, lambda n: max(4, n * 0.6)), tonic)
-    rows = parts(z, bool(lines))
+    rows = parts(z, raw, bool(lines))
     (out / f"{song['id']}.json").write_text(json.dumps(rows, separators=(",", ":")), encoding="utf-8")
-    return result | {"notes": {r["part"]: len(r.get("start_ms", [])) for r in rows}}
+    return result | {"notes": {r["part"]: len(r["start_ms"]) for r in rows if "start_ms" in r}}
 
 
 def main() -> None:
@@ -238,7 +248,7 @@ def main() -> None:
     silent = [f"#{r['song_id']}" for r in results if "vocal" not in r["notes"]]
     print(f"no vocals ({len(silent)}): {' '.join(silent)}")
     for r in results:
-        print(f"  #{r['song_id']}: " + ", ".join(f"{k} {n}" for k, n in r["notes"].items() if k != "mix"))
+        print(f"  #{r['song_id']}: " + ", ".join(f"{k} {n}" for k, n in r["notes"].items()))
 
 
 if __name__ == "__main__":

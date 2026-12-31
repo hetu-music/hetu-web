@@ -3,8 +3,8 @@ Step 2 (GPU): turn the stems into notes, curves and features. Draws no conclusio
 
 Per song, stored in <workdir>/features/<id>.npz:
   - vocals: sung notes (GAME) and the raw pitch curve (pYIN)
-  - accompaniment: notes and drum hits (dettato), a second pass without the drums to check them
-    against, and how strong each note is in each stem
+  - accompaniment: notes and drum hits (dettato), and a second pass without the drums to check
+    them against
   - loudness of the mix and of every stem; onset strength, chroma and tuning for tempo and key
 Songs that already have a file are skipped, so an interrupted run picks up where it left off. After
 changing how the features are read, only measure.py has to be rerun.
@@ -32,7 +32,6 @@ SR_LOW = 22050  # accompaniment analysis
 SR_PITCH = 16000  # makes 10 ms a whole number of samples
 MODELS = Path(__file__).resolve().parents[2] / "samples" / ".models"
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-STEMS = ["bass", "guitar", "piano", "other"]  # the pitched ones, in the order of note_stems
 CPU_JOBS = 4
 
 
@@ -131,28 +130,14 @@ def pitch_curve(vocals: np.ndarray) -> np.ndarray:
     return out
 
 
-def note_strength(notes: np.ndarray, stems: list[np.ndarray]) -> np.ndarray:
-    """How strong each note's pitch is in each stem, in dB, over its first half second"""
-    fps = SR_LOW / 512
-    out = np.zeros((len(notes), len(stems)), np.float32)
-    for j, y in enumerate(stems):
-        c = np.abs(librosa.cqt(y, sr=SR_LOW, hop_length=512, fmin=librosa.midi_to_hz(21), n_bins=88, tuning=0))
-        for i, (start, end, midi, _) in enumerate(notes):
-            a = min(int(start * fps), c.shape[1] - 1)
-            b = max(a + 2, int(min(end, start + 0.5) * fps))
-            out[i, j] = 20 * np.log10(c[int(np.clip(midi - 21, 0, 87)), a:b].mean() + 1e-6)
-    return out
-
-
-def finish(path: Path, features: dict, vocals: np.ndarray, inst: np.ndarray, stems: list[np.ndarray]) -> None:
-    """The CPU part, run in a worker process: pitch curve, stem strengths, tempo and key features"""
+def finish(path: Path, features: dict, vocals: np.ndarray, inst: np.ndarray) -> None:
+    """The CPU part, run in a worker process: pitch curve, tempo and key features"""
     onset = librosa.onset.onset_strength(y=inst, sr=SR_LOW, hop_length=128)
     harmonic = librosa.effects.harmonic(inst)
     tuning = float(librosa.estimate_tuning(y=harmonic, sr=SR_LOW))
     chroma = librosa.feature.chroma_cqt(y=harmonic, sr=SR_LOW, tuning=tuning, hop_length=2048)
     features |= {
         "pitch": pitch_curve(vocals),
-        "note_stems": note_strength(features["accompaniment"], stems),
         "onset": onset.astype(np.float32),
         "chroma": chroma.astype(np.float32),
         "tuning": tuning,
@@ -195,11 +180,10 @@ def main() -> None:
                     "second_pass": second,
                     "drums": drums,
                     "loudness_mix": loudness(x["vocals"] + x["accompaniment"]),
-                    **{f"loudness_{k}": loudness(x[k]) for k in ("vocals", "drums", *STEMS)},
+                    **{f"loudness_{k}": loudness(v) for k, v in x.items()},
                 }
                 vocals, inst = resample(x["vocals"], SR_PITCH), resample(x["accompaniment"], SR_LOW)
-                stems = [resample(x[k], SR_LOW) for k in STEMS]
-                pending.append((song, cpu.submit(finish, out / f"{song['id']}.npz", features, vocals, inst, stems)))
+                pending.append((song, cpu.submit(finish, out / f"{song['id']}.npz", features, vocals, inst)))
                 if len(pending) > CPU_JOBS:  # keep queued audio from filling up memory
                     pending[-CPU_JOBS - 1][1].exception()
                 print(f"[{i + 1}/{len(todo)}] #{song['id']} {time.time() - start:.0f}s", flush=True)

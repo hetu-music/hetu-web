@@ -1,6 +1,6 @@
 """
-Step 2 (CPU only): derive tempo, key, mode, vocal range and energy curve from the features and
-write <workdir>/results.json.
+Step 3 (CPU only): turn the features into what the database stores. Conclusions (tempo, key, vocal
+range) go to <workdir>/results.json, the notes and curves of each part to <workdir>/parts/<id>.json.
 
 Takes seconds for the whole library, so rerun it freely. When a change affects results, bump
 VERSION and check accuracy again as described in docs/AUDIO.md, section 6.
@@ -17,10 +17,13 @@ from pathlib import Path
 
 import numpy as np
 
-VERSION = "3"
+VERSION = "4"
 KEYS = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]  # must match the check on the table
 SCALE = np.array([1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1.0])  # scale degrees 1-7 within the 12 semitones
 LINE_SECONDS = 9  # a sung line is over by then, even without a next line
+STEMS = ["bass_like", "guitar_like", "piano_like", "other"]  # in the order of note_stems
+CURVE_MARGIN = 0.1  # seconds of pitch curve kept on either side of a sung note
+SAME_ONSET = 0.05  # seconds between the two passes for a note to count as confirmed
 MIN_MARGIN = 0.02  # leave the key blank below this gap between the top two; usually a modulation
 
 
@@ -44,13 +47,15 @@ def in_lines(notes: np.ndarray, lines, length) -> np.ndarray:
     return notes[keep]
 
 
-def tempo(onset: np.ndarray) -> float:
+def tempo(onset: np.ndarray) -> float | None:
     """Autocorrelate onset strength: the best tempo lines up at many multiples of a beat"""
     fps = 22050 / 128
     o = np.maximum(onset - np.median(onset), 0)
     o = o - o.mean()
     n = 1 << int(np.ceil(np.log2(2 * len(o))))
     ac = np.fft.irfft(np.abs(np.fft.rfft(o, n)) ** 2)[: len(o)]
+    if ac[0] < 1e-9:  # silent accompaniment
+        return None
     ac /= ac[0]
     bpm = np.arange(50, 180, 0.05)
     lag = 60 / bpm * fps
@@ -60,6 +65,8 @@ def tempo(onset: np.ndarray) -> float:
     # half and double tempo are both plausible, so lean towards 85
     score = score * np.exp(-0.5 * (np.log2(bpm / 85) / 0.7) ** 2)
     peaks = [i for i in range(1, len(bpm) - 1) if score[i - 1] < score[i] >= score[i + 1]]
+    if not peaks:
+        return None
     best = round(float(bpm[max(peaks, key=lambda i: score[i])]), 2)
     return round(best) if abs(best - round(best)) <= 0.1 else best
 
@@ -113,20 +120,75 @@ def vocal_range(notes: np.ndarray, tonic: int) -> dict:
         "vocal_low_midi": good[0][0],
         "vocal_median_midi": int(np.median(middle)),
         "vocal_high_midi": good[-1][0],
-        "vocal_low_at": round(good[0][1], 1),
-        "vocal_high_at": round(good[-1][1], 1),
+        "vocal_low_ms": round(good[0][1] * 1000),
+        "vocal_high_ms": round(good[-1][1] * 1000),
     }
 
 
-def energy(mix_rms: np.ndarray) -> list[int]:
-    """Split the song into 200 equal parts: the loudest is 100, 30 dB or more below it is 0"""
-    power = np.array([p.mean() for p in np.array_split(mix_rms.astype(float) ** 2, 200)])
-    db = 10 * np.log10(power + 1e-12)
-    return np.clip(np.round((db - db.max() + 30) / 30 * 100), 0, 100).astype(int).tolist()
+def ints(x: np.ndarray) -> list[int]:
+    return np.round(x).astype(int).tolist()
 
 
-def measure(args: tuple[dict, Path]) -> dict:
-    song, path = args
+def note_columns(start: np.ndarray, duration: np.ndarray, pitch: np.ndarray, strength: np.ndarray) -> dict:
+    """Milliseconds, hundredths of a semitone. Models can place a note slightly before 0 or give it no length"""
+    return {
+        "start_ms": ints(np.maximum(start * 1000, 0)),
+        "duration_ms": ints(np.maximum(duration * 1000, 1)),
+        "pitch": ints(pitch),
+        "strength": ints(strength),
+    }
+
+
+def pitch_curve(pitch: np.ndarray, notes: np.ndarray) -> list[int | None]:
+    """pYIN also draws lines through breaths and leakage, so keep it only around sung notes"""
+    time = np.arange(len(pitch)) / 100
+    sung = np.zeros(len(pitch), bool)
+    for start, duration, *_ in notes:
+        sung |= (time >= start - CURVE_MARGIN) & (time <= start + duration + CURVE_MARGIN)
+    return [round(float(p) * 100) if k and np.isfinite(p) else None for p, k in zip(pitch, sung)]
+
+
+def confirmed(notes: np.ndarray, second: np.ndarray) -> np.ndarray:
+    """Whether the second pass has the same pitch starting at about the same time"""
+    out = np.zeros(len(notes), bool)
+    for midi in np.unique(notes[:, 2]):
+        same = notes[:, 2] == midi
+        onsets = second[second[:, 2] == midi, 0]
+        if len(onsets):
+            out[same] = np.abs(notes[same, 0][:, None] - onsets).min(1) <= SAME_ONSET
+    return out
+
+
+def parts(z, has_vocals: bool) -> list[dict]:
+    """Rows of song_audio_parts (see docs/AUDIO.md)"""
+
+    def loudness(stem: str) -> list[int]:
+        return ints(np.clip(z[f"loudness_{stem}"] * 10, -1200, 0))
+
+    out = [{"part": "mix", "loudness": loudness("mix")}]
+    sung = z["notes"].astype(float)
+    if has_vocals and len(sung):
+        columns = note_columns(sung[:, 0], sung[:, 1], sung[:, 2] * 100, sung[:, 3])
+        out.append({"part": "vocal", "loudness": loudness("vocals"), "pitch_curve": pitch_curve(z["pitch"], sung), **columns})
+    notes, drums = z["accompaniment"].astype(float), z["drums"].astype(float)
+    sure = confirmed(notes, z["second_pass"].astype(float))
+    stem = z["note_stems"].argmax(1) if len(notes) else np.zeros(0, int)
+    for j, name in enumerate(STEMS):
+        own = stem == j
+        row = {"part": name, "loudness": loudness(name.removesuffix("_like"))}
+        if own.any():
+            n = notes[own]
+            row |= note_columns(n[:, 0], n[:, 1] - n[:, 0], n[:, 2] * 100, n[:, 3])
+            row["confirmed"] = sure[own].tolist()
+        out.append(row)
+    if len(drums):
+        columns = note_columns(drums[:, 0], drums[:, 1] - drums[:, 0], drums[:, 2], drums[:, 3])
+        out.append({"part": "drums", "loudness": loudness("drums"), **columns})
+    return out
+
+
+def measure(args: tuple[dict, Path, Path]) -> dict:
+    song, path, out = args
     z = np.load(path)
     notes = z["notes"] - [0, 0, z["tuning"], 0]
     lines = sung_lines(song["lyrics"])
@@ -140,21 +202,26 @@ def measure(args: tuple[dict, Path]) -> dict:
         "song_id": song["id"],
         "title": song["title"],
         "bpm": tempo(z["onset"]),
-        "key_do": KEYS[tonic] if sure else None,
-        "key_mode": mode if sure else None,
+        # One segment for now: the key that takes up most of the song. Modulations are not detected
+        "key_start_ms": [0] if sure else None,
+        "key_do": [KEYS[tonic]] if sure else None,
+        "key_mode": [mode] if sure else None,
         "key_margin": round(margin, 3),
-        "energy_curve": energy(z["mix_rms"]),
     }
     # duets and choruses: no telling who sings, so skip the range
     if song["solo"]:
         result |= vocal_range(in_lines(notes, lines, lambda n: max(4, n * 0.6)), tonic)
-    return result
+    rows = parts(z, bool(lines))
+    (out / f"{song['id']}.json").write_text(json.dumps(rows, separators=(",", ":")), encoding="utf-8")
+    return result | {"notes": {r["part"]: len(r.get("start_ms", [])) for r in rows}}
 
 
 def main() -> None:
     work = Path(sys.argv[1] if len(sys.argv) > 1 else "samples/.analysis")
     songs = json.loads((work / "songs.json").read_text(encoding="utf-8"))
-    jobs = [(s, p) for s in songs if (p := work / "features" / f"{s['id']}.npz").exists()]
+    out = work / "parts"
+    out.mkdir(exist_ok=True)
+    jobs = [(s, p, out) for s in songs if (p := work / "features" / f"{s['id']}.npz").exists()]
     with ProcessPoolExecutor(6) as pool:
         results = list(pool.map(measure, jobs))
     data = {
@@ -164,10 +231,14 @@ def main() -> None:
     }
     (work / "results.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     blank = [f"#{r['song_id']}" for r in results if not r["key_do"]]
-    no_mode = [f"#{r['song_id']}" for r in results if r["key_do"] and not r["key_mode"]]
+    no_mode = [f"#{r['song_id']}" for r in results if r["key_do"] and not r["key_mode"][0]]
     print(f"measured {len(results)}, no features yet for {len(songs) - len(results)}")
     print(f"key left blank ({len(blank)}): {' '.join(blank)}")
     print(f"mode unknown ({len(no_mode)}): {' '.join(no_mode)}")
+    silent = [f"#{r['song_id']}" for r in results if "vocal" not in r["notes"]]
+    print(f"no vocals ({len(silent)}): {' '.join(silent)}")
+    for r in results:
+        print(f"  #{r['song_id']}: " + ", ".join(f"{k} {n}" for k, n in r["notes"].items() if k != "mix"))
 
 
 if __name__ == "__main__":

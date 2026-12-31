@@ -1,14 +1,16 @@
 /* eslint-disable no-console */
 /**
- * Writes measure.py results to song_audio_analysis. Previews by default: rows are public as soon
- * as they are written, with no review step, so read the preview first.
+ * Writes measure.py results to song_audio_analysis and song_audio_parts, one song per transaction.
+ * Previews by default: tempo, key and range are public as soon as they are written, with no review
+ * step, so read the preview first.
  *
- * Only adds songs that have no row yet. Existing rows may have been corrected by hand, so they are
- * overwritten only when named with --ids.
+ * Machine results are replaced as a whole. Hand corrections live in song_audio_corrections, which
+ * this script only reads. Songs already holding this run are skipped, so an interrupted run
+ * picks up where it left off.
  *
  * Usage: pnpm audio:write [--apply] [--ids 363,338] [workdir, default samples/.analysis]
  *   --apply  write to the database
- *   --ids    only these songs, overwriting existing rows
+ *   --ids    only these songs
  * Needs SUPABASE_URL / SUPABASE_SECRET_API in .env.local.
  */
 import { createClient } from "@supabase/supabase-js";
@@ -16,28 +18,32 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
-const TABLE = "song_audio_analysis";
-const RANGE = [
-  "vocal_low_midi",
-  "vocal_median_midi",
-  "vocal_high_midi",
-  "vocal_low_at",
-  "vocal_high_at",
-] as const;
-const FIELDS = ["bpm", "key_do", "key_mode", ...RANGE] as const;
-
-type Values = {
+type Conclusions = {
   bpm: number | null;
-  key_do: string | null;
-  key_mode: "major" | "minor" | null;
-} & Record<(typeof RANGE)[number], number | null>;
-// Range is missing from the results for duets and songs without vocals
-type Result = Omit<Values, (typeof RANGE)[number]> &
-  Partial<Values> & {
-    song_id: number;
-    title: string;
-    energy_curve: number[];
-  };
+  key_start_ms: number[] | null;
+  key_do: string[] | null;
+  key_mode: ("major" | "minor" | null)[] | null;
+  // Missing from the results for duets and songs without vocals
+  vocal_low_midi?: number | null;
+  vocal_median_midi?: number | null;
+  vocal_high_midi?: number | null;
+  vocal_low_ms?: number | null;
+  vocal_high_ms?: number | null;
+};
+type Result = Conclusions & {
+  song_id: number;
+  title: string;
+  /** Note count of each part */
+  notes: Record<string, number>;
+};
+type Row = Conclusions & {
+  song_id: number;
+  analyzer_version: string;
+  analyzed_at: string;
+};
+type Correction = Pick<Conclusions, "bpm" | "key_do" | "vocal_low_midi"> & {
+  song_id: number;
+};
 
 const { values: args, positionals } = parseArgs({
   allowPositionals: true,
@@ -49,6 +55,15 @@ function readJson<T>(file: string): T {
   return JSON.parse(fs.readFileSync(file, "utf8")) as T;
 }
 
+/** Everything the preview shows, so equal text means equal conclusions */
+function show(v: Conclusions): string {
+  const keys = v.key_do?.map((k, i) => {
+    const at = v.key_start_ms?.[i] ?? 0;
+    return `1=${k} ${v.key_mode?.[i] ?? "-"}${at ? ` from ${at / 1000}s` : ""}`;
+  });
+  return `${v.bpm ?? "-"} BPM, ${keys?.join(", ") ?? "1=-"}, range ${v.vocal_low_midi ?? "-"}..${v.vocal_high_midi ?? "-"}`;
+}
+
 async function main() {
   const { SUPABASE_URL, SUPABASE_SECRET_API } = process.env;
   if (!SUPABASE_URL || !SUPABASE_SECRET_API)
@@ -57,88 +72,83 @@ async function main() {
     auth: { persistSession: false },
   });
 
-  const data = readJson<{
+  const run = readJson<{
     analyzer_version: string;
     analyzed_at: string;
     songs: Result[];
   }>(path.join(work, "results.json"));
   const ids = args.ids?.split(",").map(Number);
-  const picked = data.songs.filter((s) => !ids || ids.includes(s.song_id));
+  const picked = run.songs.filter((s) => !ids || ids.includes(s.song_id));
   if (ids && picked.length !== ids.length)
     throw new Error("Some --ids are not in results.json");
 
-  const titles = new Map(picked.map((s) => [s.song_id, s.title]));
-  const rows = picked.map((s) => ({
-    song_id: s.song_id,
-    bpm: s.bpm,
-    key_do: s.key_do,
-    key_mode: s.key_mode,
-    vocal_low_midi: s.vocal_low_midi ?? null,
-    vocal_median_midi: s.vocal_median_midi ?? null,
-    vocal_high_midi: s.vocal_high_midi ?? null,
-    vocal_low_at: s.vocal_low_at ?? null,
-    vocal_high_at: s.vocal_high_at ?? null,
-    energy_curve: s.energy_curve,
-    analyzer_version: data.analyzer_version,
-    analyzed_at: data.analyzed_at,
-  }));
+  const [rows, fixes] = await Promise.all([
+    supabase.from("song_audio_analysis").select("*").overrideTypes<Row[]>(),
+    supabase
+      .from("song_audio_corrections")
+      .select("song_id,bpm,key_do,vocal_low_midi")
+      .overrideTypes<Correction[]>(),
+  ]);
+  if (rows.error) throw rows.error;
+  if (fixes.error) throw fixes.error;
+  const before = new Map(rows.data.map((r) => [r.song_id, r]));
+  const corrected = new Map(fixes.data.map((r) => [r.song_id, r]));
 
-  const { data: existing, error } = await supabase
-    .from(TABLE)
-    .select(`song_id,energy_curve,analyzer_version,${FIELDS.join(",")}`)
-    .overrideTypes<
-      (Values &
-        Pick<Result, "song_id" | "energy_curve"> & {
-          analyzer_version: string;
-        })[],
-      { merge: false }
-    >();
-  if (error) throw error;
-  const before = new Map(existing.map((r) => [r.song_id, r]));
-
-  const added = rows.filter((r) => !before.has(r.song_id));
-  // Skip rows whose values did not change, so analyzed_at stays as it was
-  const changed = rows.filter((r) => {
-    const old = before.get(r.song_id);
+  const isWritten = (id: number) => {
+    const old = before.get(id);
     return (
-      old &&
-      (FIELDS.some((f) => old[f] !== r[f]) ||
-        old.analyzer_version !== r.analyzer_version ||
-        JSON.stringify(old.energy_curve) !== JSON.stringify(r.energy_curve))
+      old?.analyzer_version === run.analyzer_version &&
+      Date.parse(old.analyzed_at) === Date.parse(run.analyzed_at)
     );
-  });
-
-  const show = (v: Values) =>
-    `${v.bpm ?? "-"} BPM, 1=${v.key_do ?? "-"}, ${v.key_mode ?? "-"}, range ${v.vocal_low_midi ?? "-"}..${v.vocal_high_midi ?? "-"}`;
+  };
+  const todo = picked.filter((s) => !isWritten(s.song_id));
   console.log(
-    `${rows.length} songs: ${added.length} new, ${changed.length} changed, ${rows.length - added.length - changed.length} unchanged`,
+    `${picked.length} songs, ${todo.length} to write, ${picked.length - todo.length} already hold this run`,
   );
-  for (const r of added)
-    console.log(`  + #${r.song_id} ${titles.get(r.song_id)}: ${show(r)}`);
-  for (const r of changed) {
-    const old = before.get(r.song_id);
-    const same = !old || FIELDS.every((f) => old[f] === r[f]);
+  for (const s of todo) {
+    const old = before.get(s.song_id);
+    const was = old && show(old);
+    const now = show(s);
     console.log(
-      `  ~ #${r.song_id} ${titles.get(r.song_id)}: ${same ? "only energy curve or version changed" : `${show(old)} → ${show(r)}`}`,
+      `  ${old ? "~" : "+"} #${s.song_id} ${s.title}: ${was && was !== now ? `${was} → ${now}` : now}`,
     );
+    console.log(
+      `      notes: ${Object.entries(s.notes)
+        .filter(([part]) => part !== "mix")
+        .map(([part, n]) => `${part} ${n}`)
+        .join(", ")}`,
+    );
+    const fix = corrected.get(s.song_id);
+    const kept = [
+      fix?.bpm != null && "tempo",
+      fix?.key_do != null && "key",
+      fix?.vocal_low_midi != null && "range",
+    ].filter(Boolean);
+    if (kept.length)
+      console.log(`      corrected by hand, stays as is: ${kept.join(", ")}`);
   }
 
-  if (changed.length && !ids)
-    console.log(
-      "\nChanged songs (~) are skipped. Name them with --ids to overwrite",
-    );
   if (!args.apply) {
     console.log("\nPreview only, nothing written. Add --apply to write");
     return;
   }
-  const writes = ids ? [...added, ...changed] : added;
-  if (writes.length) {
-    const { error } = await supabase
-      .from(TABLE)
-      .upsert(writes, { onConflict: "song_id" });
-    if (error) throw error;
+  let failed = 0;
+  for (const { title, notes: _, ...song } of todo) {
+    const { error } = await supabase.rpc("replace_song_audio", {
+      p_analysis: {
+        ...song,
+        analyzer_version: run.analyzer_version,
+        analyzed_at: run.analyzed_at,
+      },
+      p_parts: readJson(path.join(work, "parts", `${song.song_id}.json`)),
+    });
+    if (error) {
+      failed++;
+      console.error(`failed #${song.song_id} ${title}: ${error.message}`);
+    }
   }
-  console.log(`\nWrote ${writes.length} songs`);
+  console.log(`\nWrote ${todo.length - failed} songs, failed ${failed}`);
+  if (failed) process.exitCode = 1;
 }
 
 main().catch((e) => {

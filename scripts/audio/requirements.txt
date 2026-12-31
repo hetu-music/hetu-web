@@ -6,6 +6,8 @@ torchaudio==2.11.0
 librosa==1.1.0
 numpy==2.5.5
 pyyaml==6.0.5
+soundfile==0.14.0
+dettato==2.0.1
 # needed by the model code in samples/.models
 beartype==0.23.1
 einops==0.8.2

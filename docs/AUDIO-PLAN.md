@@ -30,7 +30,7 @@
 | 4. 连续音高 | pYIN，每 10 毫秒一点，范围 82~880 Hz。GAME 的音符前后各放宽 0.1 秒，之外的点留空（放宽多少待验证） |
 | 5. 伴奏音符 | dettato 扒整条伴奏。不逐条分轨扒：《水上诗》上整条扒的旋律更全 |
 | 6. 核对 | 伴奏去掉鼓再扒一遍。同音高、起点相差 50 毫秒以内的算「已确认」。没确认的照存，由读的一方决定用不用 |
-| 7. 归组 | 每个伴奏音比较它的音高在贝斯、吉他、钢琴、其他四条分轨里的强度，归到最强的一条（待验证） |
+| 7. 归组 | 每个伴奏音比较它的音高在贝斯、吉他、钢琴、其他四条分轨里的强度，归到最强的一条，存成 `bass_like`、`guitar_like`、`piano_like`、`other`（待验证） |
 | 8. 测量 | 速度、调、音域、曲势沿用 `measure.py`；另算整体与各分轨的响度，每 0.1 秒一点 |
 
 不做频谱筛选：要求频谱上有对应的峰，会误删约一成谱上确有的音。
@@ -68,7 +68,7 @@ songs ─┬─ song_audio_analysis  结论：速度、调、音域，含人工�
 
 | 列 | 含义 |
 |---|---|
-| `song_id`、`part` | 主键。`part` 为 `vocal`、`bass`、`guitar`、`piano`、`other`、`drums` |
+| `song_id`、`part` | 主键。`part` 为 `vocal`、`bass_like`、`guitar_like`、`piano_like`、`other`、`drums` |
 | `start_ms`、`duration_ms` | 每个音的起点与长度，毫秒，按起点排序 |
 | `pitch` | 音高，百分之一半音，6000 = C4。鼓存 General MIDI 鼓件编号 |
 | `strength` | 伴奏与鼓是力度 1~127；人声是响度，dB（负数）。只能在同一声部里比 |
@@ -79,14 +79,14 @@ songs ─┬─ song_audio_analysis  结论：速度、调、音域，含人工�
 
 | 列 | 含义 |
 |---|---|
-| `song_id`、`kind` | 主键。`kind` 为 `vocal_pitch`、`loudness`（整首）、`loudness_vocal`、`loudness_bass`、`loudness_guitar`、`loudness_piano`、`loudness_other`、`loudness_drums` |
+| `song_id`、`kind` | 主键。`kind` 为 `vocal_pitch`、`loudness`（整首）、`loudness_` 后接上表的任一 `part`，如 `loudness_guitar_like` |
 | `step_ms` | 相邻两点的间隔：音高 10，响度 100 |
 | `points` | 音高同上表的单位，没唱的地方为空；响度是十分之一 dB，0 为满刻度，最低 −1200，不能有空 |
 | `analyzer_version`、`analyzed_at`、`created_at` | 同上 |
 
 ### 约定
 
-- **`guitar`、`piano`、`other` 是分轨名，不是乐器名。** 琵琶常落在 `guitar`，笛、二胡、弦乐落在 `other`。页面不能直接拿来当乐器写。
+- **`_like` 是「听着像」，不是乐器名。** 分轨模型只会分贝斯、吉他、钢琴、其他，别的乐器会落进听着最像的一条：琵琶常在 `guitar_like`，笛、二胡、弦乐在 `other`。所以不照模型的叫法存成 `guitar`，免得日后当成真的吉他。页面不能拿它当乐器写，乐器名见第六节。同样的话写进列注释，跟着表走。
 - **没有就没有行：** 纯音乐没有 `vocal`，没有鼓的歌没有 `drums`。不存空数组。
 - **不给人改。** 脚本随时整首覆盖：同一首歌先删后写，免得留下旧版本的声部。要更正结论，改 `song_audio_analysis`。
 - **权限：** 开 RLS，不建策略，只授权 `service_role`。照约定各配一个 `published_` 视图，只含在线的歌，同样只有 `service_role` 能读。
@@ -99,13 +99,13 @@ songs ─┬─ song_audio_analysis  结论：速度、调、音域，含人工�
 
 ### 建表草稿
 
-已在本地 PGlite 建成：正常数据能写入，长度不一、含空值、声部不在名单等 12 种坏数据都被拒绝，删歌时级联删除。按这个结构估算，全库约 42 MB。
+已在本地 PGlite 建成：正常数据能写入，长度不一、含空值、声部不在名单等 13 种坏数据都被拒绝，删歌时级联删除。按这个结构估算，全库约 42 MB。
 
 ```sql
 create table public.song_audio_notes (
   song_id bigint not null references public.songs (id) on delete cascade,
   part text not null
-    check (part in ('vocal', 'bass', 'guitar', 'piano', 'other', 'drums')),
+    check (part in ('vocal', 'bass_like', 'guitar_like', 'piano_like', 'other', 'drums')),
   start_ms integer[] not null,
   duration_ms integer[] not null,
   pitch smallint[] not null,
@@ -131,8 +131,8 @@ create table public.song_audio_notes (
 create table public.song_audio_curves (
   song_id bigint not null references public.songs (id) on delete cascade,
   kind text not null
-    check (kind in ('vocal_pitch', 'loudness', 'loudness_vocal', 'loudness_bass', 'loudness_guitar',
-      'loudness_piano', 'loudness_other', 'loudness_drums')),
+    check (kind in ('vocal_pitch', 'loudness', 'loudness_vocal', 'loudness_bass_like',
+      'loudness_guitar_like', 'loudness_piano_like', 'loudness_other', 'loudness_drums')),
   step_ms smallint not null check (step_ms > 0),
   points smallint[] not null check (array_ndims(points) = 1 and cardinality(points) > 0),
   analyzer_version text not null check (analyzer_version = btrim(analyzer_version) and analyzer_version <> ''),
@@ -143,6 +143,11 @@ create table public.song_audio_curves (
     then 0 <= all (array_remove(points, null)) and 12700 >= all (array_remove(points, null))
     else array_position(points, null) is null and -1200 <= all (points) and 0 >= all (points) end)
 );
+
+comment on column public.song_audio_notes.part is
+  '声部，不是乐器名。_like 是分轨模型觉得像贝斯、吉他、钢琴的声音，琵琶常在 guitar_like；other 是都不像的，如笛、二胡、弦乐。不能拿来当乐器写，见 docs/AUDIO.md';
+comment on column public.song_audio_curves.kind is
+  'loudness 是整首，loudness_* 的后缀同 song_audio_notes.part，也不是乐器名';
 ```
 
 ## 四、服务器算什么
@@ -205,7 +210,7 @@ create table public.song_audio_curves (
 - [ ] **1. 脚本。** 扩充 `scripts/audio/` 的 `extract.py`、`measure.py`、`write.ts`，更新 `requirements.txt`
   - [ ] 重跑第五节的 6 首，不低于人声 286/291、伴奏旋律 427/446
   - [ ] 中断后重跑能接着做，一首出错不影响其他
-- [ ] **2. 验证归组。** 看贝斯是否归到 `bass`、重复段落里同一个音是否归到同一组。不可靠就取消分组：`part` 改为 `vocal`、`accompaniment`、`drums`，各分轨的响度照存
+- [ ] **2. 验证归组。** 看贝斯是否归到 `bass_like`、重复段落里同一个音是否归到同一组。不可靠就取消分组：`part` 改为 `vocal`、`accompaniment`、`drums`，各分轨的响度照存
 - [ ] **3. 验证音高曲线。** 再试几首，定下放宽的秒数，确认没唱的地方不画线、滑音没被切掉
 - [ ] **4. 改表文件。** 写 migration，在 PGlite 里重放全部迁移
 - [ ] **5. 站长审表结构，** 再走 PR 与 `db.yml` 上线
